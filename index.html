@@ -12,7 +12,6 @@
       rel="stylesheet"
     />
     <style>
-
       /* ===== COULEURS (mode clair puis sombre) ===== */
       :root {
         --bg: #eef1f5;
@@ -78,9 +77,27 @@
         flex-wrap: wrap;
       }
 
+      /* ===== SOUS-ONGLETS DU PROFIL ===== */
+      .subnav {
+        display: flex;
+        gap: 6px;
+        margin: 10px 0 14px;
+      }
+      .subnav button {
+        flex: 1;
+        padding: 8px 4px;
+        font-size: 0.95rem;
+      }
+      .subnav .on {
+        background: var(--ac);
+        border-color: var(--ac);
+        color: #fff;
+      }
+
       /* ===== CHAMPS ET BOUTONS ===== */
       input,
       select,
+      textarea,
       button {
         font: inherit;
         color: inherit;
@@ -89,6 +106,10 @@
         border-radius: 8px;
         padding: 9px;
         min-width: 0;
+      }
+      textarea {
+        resize: vertical;
+        min-height: 54px;
       }
       button {
         cursor: pointer;
@@ -104,6 +125,17 @@
       }
       .g {
         flex: 1;
+      }
+
+      /* ===== NOTES D'EXERCICE ===== */
+      .note {
+        margin: 6px 0;
+        padding: 6px 10px;
+        border-left: 3px solid var(--ac);
+        background: var(--bg);
+        border-radius: 0 8px 8px 0;
+        font-size: 0.9rem;
+        white-space: pre-wrap;
       }
 
       /* ===== LIGNES DE SÉRIES ===== */
@@ -198,31 +230,23 @@
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
     <script>
-
-
       // ============================================================
       // CONFIGURATION FIREBASE
-      // Remplace les "Remplace-moi" par les infos de ton projet.
       // ============================================================
-
-      // ===== Remplace-moi : colle ici la configuration de ton projet Firebase =====
-     const firebaseConfig = {
-      apiKey: "AIzaSyAQXZaVVp_cZc_wYXmfpOD5zrLkD-gATQE",
-      authDomain: "suivi-muscu-2bab7.firebaseapp.com",
-      projectId: "suivi-muscu-2bab7",
-      storageBucket: "suivi-muscu-2bab7.firebasestorage.app",
-      messagingSenderId: "1077879255150",
-      appId: "1:1077879255150:web:b174d5a3415cfa9ebc367f",
-      measurementId: "G-MFVSKRZPDN"
+      const firebaseConfig = {
+        apiKey: 'AIzaSyAQXZaVVp_cZc_wYXmfpOD5zrLkD-gATQE',
+        authDomain: 'suivi-muscu-2bab7.firebaseapp.com',
+        projectId: 'suivi-muscu-2bab7',
+        storageBucket: 'suivi-muscu-2bab7.firebasestorage.app',
+        messagingSenderId: '1077879255150',
+        appId: '1:1077879255150:web:b174d5a3415cfa9ebc367f',
+        measurementId: 'G-MFVSKRZPDN',
       };
-
 
       // ============================================================
       // BASE DE DONNÉES DES EXERCICES
       // Groupe : "polyarticulaires | isolation", séparés par des virgules.
       // ============================================================
-
-      // Format : groupe : polyarticulaires | isolation
       const BASE = {
         'Pectoraux haut':
           'Développé incliné Haltères,Développé Incliné Smith,Developpé Machine inclinée,Développé incliné Barre|Écartés incliné haltères,Écartés poulie basse',
@@ -254,12 +278,9 @@
         Lombaires: 'Soulevé de terre|Relevé Lombaires Disque',
       };
 
-
       // ============================================================
       // OUTILS GÉNÉRAUX
-      // Petites fonctions utilisées partout.
       // ============================================================
-
       const $ = (s) => document.querySelector(s),
         uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       const esc = (s) =>
@@ -277,22 +298,21 @@
           } catch {}
         };
 
-
       // ============================================================
       // ÉTAT DE L’APPLI ET SAUVEGARDE
-      // Données en mémoire, puis envoi vers Firebase (ou le navigateur).
       // ============================================================
-
       const cloud = !firebaseConfig.apiKey.startsWith('Remplace');
       let main = { plans: [], custom: [] },
         logs = [],
         active = load('active', null),
-        tab = 'plans',
+        tab = 'workout', // 'workout' ou 'profile'
+        sub = 'plans', // 'plans', 'stats' ou 'setup'
         edit = null,
         swap = -1,
         sel = '',
         db,
         user;
+
       const exos = () =>
         Object.entries(BASE)
           .flatMap(([g, v]) =>
@@ -332,12 +352,9 @@
       }
       const keep = () => save('active', active);
 
-
       // ============================================================
       // SÉANCE DU JOUR
-      // Démarrer, remplacer un exercice, valider une série, terminer.
       // ============================================================
-
       const past = (n) =>
         logs
           .filter((l) => l.ex.some((e) => e.n === n))
@@ -346,7 +363,8 @@
             s: l.ex.filter((e) => e.n === n).flatMap((e) => e.s),
           }));
       const fr = (d) => d.split('-').reverse().join('/');
-      const blank = (n) => ({ n, sets: 3, reps: '8-12', tempo: '', rest: 120 });
+      const blank = (n) => ({ n, sets: 3, reps: '8-12', tempo: '', rest: 120, notes: '' });
+
       function start(i) {
         if (active && !confirm('Abandonner la séance en cours ?')) return;
         const p = main.plans[i];
@@ -358,14 +376,17 @@
           })),
         };
         keep();
-        go('train');
+        go('workout');
       }
-      function go(t) {
+
+      function go(t, s) {
         tab = t;
+        if (s) sub = s;
         edit = null;
         swap = -1;
         render();
       }
+
       function similar(n) {
         const a = info(n),
           used = active.ex.map((e) => e.n),
@@ -380,6 +401,7 @@
               past(y.n).length - past(x.n).length,
           );
       }
+
       function replace(i, n) {
         const e = active.ex[i];
         if (e.s.some((s) => s.ok)) {
@@ -397,6 +419,7 @@
         keep();
         render();
       }
+
       function check(i, j) {
         const e = active.ex[i],
           s = e.s[j];
@@ -412,12 +435,39 @@
         keep();
         render();
       }
+
+      // Ajoute une série dégressive à 75% de la dernière charge utilisée
+      function addDrop(i) {
+        const e = active.ex[i];
+        let lastK = NaN;
+        for (let j = e.s.length - 1; j >= 0; j--) {
+          const val = parseFloat(String(e.s[j].k).replace(',', '.'));
+          if (!isNaN(val) && val > 0) {
+            lastK = val;
+            break;
+          }
+        }
+        // Si aucune charge saisie dans la séance en cours, on regarde la dernière séance
+        if (isNaN(lastK)) {
+          const h = past(e.n).at(-1)?.s;
+          if (h?.length) {
+            const val = parseFloat(h[h.length - 1].k);
+            if (!isNaN(val) && val > 0) lastK = val;
+          }
+        }
+        const dropK = isNaN(lastK) ? '' : Math.round(lastK * 0.75 * 2) / 2;
+        e.s.push({ k: dropK, r: '', d: 1 });
+        keep();
+        render();
+      }
+
       function finish() {
         const ex = active.ex
           .map((e) => ({
             n: e.n,
             tempo: e.tempo,
             rest: e.rest,
+            notes: e.notes || '',
             s: e.s.filter((s) => s.ok).map((s) => ({ k: +s.k, r: +s.r, d: !!s.d })),
           }))
           .filter((e) => e.s.length);
@@ -428,16 +478,12 @@
         active = null;
         keep();
         stopT();
-        go('stats');
+        go('profile', 'stats');
       }
-
 
       // ============================================================
       // CHRONOMÈTRE DE REPOS
-      // Décompte, boutons +/- 15 s, bip et vibration.
       // ============================================================
-
-      // Chronomètre : basé sur l'heure de fin, il reste juste même écran verrouillé
       let end = load('end', 0),
         audio;
       function startT(s) {
@@ -484,12 +530,11 @@
       }
       setInterval(tick, 250);
 
-
       // ============================================================
       // ÉCRANS DE L’APPLI
-      // plans = Séances, train = En cours, stats = Progrès, setup = Réglages.
+      // 2 onglets principaux : workout (Séance), profile (Profil)
+      // Sous-onglets dans profile : plans, stats, setup
       // ============================================================
-
       const fields = (e, path) =>
         `<div class="row">
           <label class="g">
@@ -502,111 +547,65 @@
           </label>
           <button onclick="startT(${path}.rest)">Chrono</button>
           </div>`;
-      const views = {
+
+      const profileViews = {
         plans() {
           if (edit) {
-            return `<h1>Préparer une séance</h1>
+            return `<h2>Préparer une séance</h2>
               <input class="full" placeholder="Nom (ex. Push 1)" value="${esc(edit.name)}" oninput="edit.name=this.value">
- ${edit.ex.map((e, i) => `<div class="c">
-   <div class="row">
-   <select class="g" onchange="edit.ex[${i}].n=this.value">${opts(e.n)}</select>
-   <button onclick="move(${i})" aria-label="Monter">↑</button>
-   <button onclick="edit.ex.splice(${i},1);render()" aria-label="Retirer">✕</button>
-   </div>
-   <div class="row">
-   <label class="g">
-   <small>Séries</small>
-   <input class="full" type="number" min="1" value="${e.sets}" oninput="edit.ex[${i}].sets=+this.value||1">
-   </label>
-   <label class="g">
-   <small>Reps visées</small>
-   <input class="full" value="${esc(e.reps)}" oninput="edit.ex[${i}].reps=this.value">
-   </label>
-   </div>${fields(e, `edit.ex[${i}]`)}</div>`).join('')}
- <button class="full" onclick="edit.ex.push(blank(exos()[0].n));render()">Ajouter un exercice</button>
-   <div class="row">
-   <button class="p g" onclick="savePlan()">Enregistrer la séance</button>
-   <button onclick="go('plans')">Annuler</button>
-   </div>`;
-          }
-          return `<h1>Mes séances</h1>${main.plans.map((p, i) => `<div class="c">
-            <h2>${esc(p.name)}</h2>
-            <small>${p.ex.map((e) => esc(e.n)).join(', ')}</small>
-            <div class="row">
-            <button class="p g" onclick="start(${i})">Commencer</button>
-            <button onclick="edit=structuredClone(main.plans[${i}]);render()">Modifier</button>
-            <button onclick="if(confirm('Supprimer cette séance ?')){main.plans.splice(${i},1);saveMain();render()}">Supprimer</button>
-            </div>
-            </div>`).join('') || `<p>Prépare ta première séance, tu la retrouveras ici le jour J.</p>`}<button class="p full" onclick="edit={id:uid(),name:'',ex:[]};render()">Nouvelle séance</button>`;
-        },
-        train() {
-          if (!active)
-            return `<h1>Aucune séance en cours</h1><p>Choisis-en une dans l’onglet Séances.</p>`;
-          return (
-            `<h1>${esc(active.name)}</h1>` +
-            active.ex
-              .map((e, i) => {
-                const a = info(e.n),
-                  h = past(e.n).at(-1);
-                return `<div class="c">
-                  <div class="row">
-                  <h2 class="g">${esc(e.n)}</h2>
-                  <button onclick="swap=swap===${i}?-1:${i};render()">Remplacer</button>
-                  </div>
-                  <small>${esc(a.g)}, ${a.t.toLowerCase()}. Objectif : ${esc(e.reps)} reps${h ? `. Dernière fois le ${fr(h.date)}` : ''}</small>
- ${
-   swap === i
-     ? `<div><p>Exercices similaires, le plus proche en premier :</p>${similar(e.n)
-         .slice(0, 5)
-         .map(
-           (x, k) =>
-             `<button class="full" data-n="${esc(x.n)}" onclick="replace(${i},this.dataset.n)">${k ? '' : 'Conseillé : '}${esc(x.n)} <small>(${x.t.toLowerCase()})</small>
-               </button>`,
-         )
-         .join(
-           '',
-         )}<select class="full" onchange="replace(${i},this.value)">
-           <option>Autre exercice…</option>${opts()}</select>
-           </div>`
-     : ''
- }
- ${fields(e, `active.ex[${i}]`)}<div class="set">
-   <small>Série</small>
-   <small>Précédent</small>
-   <small>kg</small>
-   <small>Reps</small>
-   <small>Fait</small>
-   </div>
- ${e.s
-   .map((s, j) => {
-     const q = h?.s[j];
-     return `<div class="set ${s.ok ? 'done' : ''}">
-       <button onclick="active.ex[${i}].s[${j}].d^=1;keep();render()" title="Dégressive">${s.d ? 'D' : j + 1}</button>
-       <span class="m">${q ? q.k + ' × ' + q.r : '—'}</span>
-       <input type="number" step="any" inputmode="decimal" placeholder="${q ? q.k : ''}" value="${s.k}" oninput="active.ex[${i}].s[${j}].k=this.value;keep()">
-       <input type="number" step="any" inputmode="decimal" placeholder="${q ? q.r : ''}" value="${s.r}" oninput="active.ex[${i}].s[${j}].r=this.value;keep()">
-       <button onclick="check(${i},${j})" aria-label="Valider">✓</button>
-       </div>`;
-   })
-   .join('')}
- <div class="row">
-   <button class="g" onclick="active.ex[${i}].s.push({k:'',r:''});keep();render()">Ajouter une série</button>
-   <button onclick="active.ex[${i}].s.pop();keep();render()">Retirer</button>
-   </div>
-   </div>`;
-              })
-              .join('') +
-            `<button class="p full" onclick="finish()">Terminer la séance</button>
+              ${edit.ex
+                .map(
+                  (e, i) => `<div class="c">
+                <div class="row">
+                  <select class="g" onchange="edit.ex[${i}].n=this.value">${opts(e.n)}</select>
+                  <button onclick="move(${i})" aria-label="Monter">↑</button>
+                  <button onclick="edit.ex.splice(${i},1);render()" aria-label="Retirer">✕</button>
+                </div>
+                <div class="row">
+                  <label class="g">
+                    <small>Séries</small>
+                    <input class="full" type="number" min="1" value="${e.sets}" oninput="edit.ex[${i}].sets=+this.value||1">
+                  </label>
+                  <label class="g">
+                    <small>Reps visées</small>
+                    <input class="full" value="${esc(e.reps)}" oninput="edit.ex[${i}].reps=this.value">
+                  </label>
+                </div>
+                ${fields(e, `edit.ex[${i}]`)}
+                <label>
+                  <small>Notes (réglage machine, ressenti, etc.)</small>
+                  <textarea class="full" placeholder="Ex. siège niveau 3, descente contrôlée…" oninput="edit.ex[${i}].notes=this.value">${esc(e.notes || '')}</textarea>
+                </label>
+              </div>`,
+                )
+                .join('')}
+              <button class="full" onclick="edit.ex.push(blank(exos()[0].n));render()">Ajouter un exercice</button>
               <div class="row">
-              <button class="full" onclick="if(confirm('Abandonner sans enregistrer ?')){active=null;keep();stopT();go('plans')}">Abandonner</button>
-              </div>`
-          );
+                <button class="p g" onclick="savePlan()">Enregistrer la séance</button>
+                <button onclick="edit=null;render()">Annuler</button>
+              </div>`;
+          }
+          return (
+            main.plans
+              .map(
+                (p, i) => `<div class="c">
+                <h2>${esc(p.name)}</h2>
+                <small>${p.ex.map((e) => esc(e.n)).join(', ')}</small>
+                <div class="row">
+                  <button class="p g" onclick="start(${i})">Commencer</button>
+                  <button onclick="edit=structuredClone(main.plans[${i}]);render()">Modifier</button>
+                  <button onclick="if(confirm('Supprimer cette séance ?')){main.plans.splice(${i},1);saveMain();render()}">Supprimer</button>
+                </div>
+              </div>`,
+              )
+              .join('') ||
+            `<p>Prépare ta première séance ici pour la lancer depuis l’onglet Séance.</p>`
+          ) + `<button class="p full" onclick="edit={id:uid(),name:'',ex:[]};render()">Nouvelle séance</button>`;
         },
         stats() {
           const names = [...new Set(logs.flatMap((l) => l.ex.map((e) => e.n)))].sort();
           if (!names.length)
-            return `<h1>Progrès</h1>
-              <p>Termine une séance ou importe ton historique dans Réglages.</p>`;
+            return `<p>Termine une séance ou importe ton historique dans Réglages.</p>`;
           if (!names.includes(sel)) sel = names[0];
           const h = past(sel),
             v = h
@@ -620,60 +619,152 @@
             (y, i) =>
               `${10 + (i * 300) / Math.max(v.length - 1, 1)},${130 - ((y - lo) / (hi - lo || 1)) * 110}`,
           );
-          return `<h1>Progrès</h1>
-            <select class="full" onchange="sel=this.value;render()">${names.map((n) => `<option ${n === sel ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+          return `<select class="full" onchange="sel=this.value;render()">${names.map((n) => `<option ${n === sel ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
             <div class="c">
-            <h3>1RM estimé : de ${lo.toFixed(1)} à ${hi.toFixed(1)} kg</h3>
-            <svg viewBox="0 0 320 140">
-            <polyline fill="none" stroke="var(--ac)" stroke-width="3" points="${pts.join(' ')}"/>${pts.map((p) => `<circle r="3" fill="var(--ac)" cx="${p.split(',')[0]}" cy="${p.split(',')[1]}"/>`).join('')}</svg>
-            </div>${h
-            .slice()
-            .reverse()
-            .map(
-              (x) =>
-                `<div class="c">
-                  <b>${fr(x.date)}</b>
-                  <br>${x.s.map((s) => `${s.k} × ${s.r}${s.d ? ' (D)' : ''}`).join(', ')}</div>`,
-            )
-            .join('')}`;
+              <h3>1RM estimé : de ${lo.toFixed(1)} à ${hi.toFixed(1)} kg</h3>
+              <svg viewBox="0 0 320 140">
+                <polyline fill="none" stroke="var(--ac)" stroke-width="3" points="${pts.join(' ')}"/>
+                ${pts.map((p) => `<circle r="3" fill="var(--ac)" cx="${p.split(',')[0]}" cy="${p.split(',')[1]}"/>`).join('')}
+              </svg>
+            </div>
+            ${h
+              .slice()
+              .reverse()
+              .map(
+                (x) =>
+                  `<div class="c">
+                    <b>${fr(x.date)}</b>
+                    <br>${x.s.map((s) => `${s.k} × ${s.r}${s.d ? ' (D)' : ''}`).join(', ')}
+                  </div>`,
+              )
+              .join('')}`;
         },
         setup() {
-          return `<h1>Réglages</h1>
-            <p>${cloud ? 'Connecté : ' + esc(user.email) : 'Firebase non configuré : les données restent sur cet appareil.'}</p>
- <div class="c">
-   <h2>Importer mon historique</h2>
-   <input type="file" accept=".json" onchange="imp(this.files[0])">
-   </div>
- <div class="c">
-   <h2>Ajouter un exercice</h2>
-   <input id="xn" class="full" placeholder="Nom">
-   <div class="row">
-   <select id="xg" class="g">${Object.keys(
-   BASE,
- )
-   .map((g) => `<option>${g}</option>`)
-   .join(
-     '',
-   )}</select>
-     <select id="xt">
-     <option>Polyarticulaire</option>
-     <option>Isolation</option>
-     </select>
-     </div>
-     <button class="p full" onclick="addEx()">Ajouter</button>
-     </div>
- <button class="full" onclick="exp()">Télécharger une copie de mes données</button>${cloud ? `<div class="row">
-   <button class="full" onclick="firebase.auth().signOut()">Se déconnecter</button>
-   </div>` : ''}`;
+          return `<p>${cloud ? 'Connecté : ' + esc(user.email) : 'Firebase non configuré : les données restent sur cet appareil.'}</p>
+            <div class="c">
+              <h2>Importer mon historique</h2>
+              <input type="file" accept=".json" onchange="imp(this.files[0])">
+            </div>
+            <div class="c">
+              <h2>Ajouter un exercice</h2>
+              <input id="xn" class="full" placeholder="Nom">
+              <div class="row">
+                <select id="xg" class="g">${Object.keys(BASE)
+                  .map((g) => `<option>${g}</option>`)
+                  .join('')}</select>
+                <select id="xt">
+                  <option>Polyarticulaire</option>
+                  <option>Isolation</option>
+                </select>
+              </div>
+              <button class="p full" onclick="addEx()">Ajouter</button>
+            </div>
+            <button class="full" onclick="exp()">Télécharger une copie de mes données</button>
+            ${
+              cloud
+                ? `<div class="row">
+                    <button class="full" onclick="firebase.auth().signOut()">Se déconnecter</button>
+                  </div>`
+                : ''
+            }`;
         },
       };
 
+      const views = {
+        workout() {
+          if (!active) {
+            return `<h1>Séance</h1>` +
+              (main.plans.length
+                ? main.plans
+                    .map(
+                      (p, i) => `<div class="c">
+                      <h2>${esc(p.name)}</h2>
+                      <small>${p.ex.map((e) => esc(e.n)).join(', ')}</small>
+                      <div class="row">
+                        <button class="p full" onclick="start(${i})">Démarrer cette séance</button>
+                      </div>
+                    </div>`,
+                    )
+                    .join('')
+                : `<p>Aucune séance créée pour le moment.</p>`) +
+              `<button class="full" onclick="go('profile','plans');edit={id:uid(),name:'',ex:[]};render()">Créer une séance</button>`;
+          }
+          return (
+            `<h1>${esc(active.name)}</h1>` +
+            active.ex
+              .map((e, i) => {
+                const a = info(e.n),
+                  h = past(e.n).at(-1);
+                return `<div class="c">
+                  <div class="row">
+                    <h2 class="g">${esc(e.n)}</h2>
+                    <button onclick="swap=swap===${i}?-1:${i};render()">Remplacer</button>
+                  </div>
+                  <small>${esc(a.g)}, ${a.t.toLowerCase()}. Objectif : ${esc(e.reps)} reps${h ? `. Dernière fois le ${fr(h.date)}` : ''}</small>
+                  ${e.notes ? `<div class="note">${esc(e.notes)}</div>` : ''}
+                  ${
+                    swap === i
+                      ? `<div><p>Exercices similaires, le plus proche en premier :</p>${similar(e.n)
+                          .slice(0, 5)
+                          .map(
+                            (x, k) =>
+                              `<button class="full" data-n="${esc(x.n)}" onclick="replace(${i},this.dataset.n)">${k ? '' : 'Conseillé : '}${esc(x.n)} <small>(${x.t.toLowerCase()})</small></button>`,
+                          )
+                          .join('')}
+                          <select class="full" onchange="replace(${i},this.value)">
+                            <option>Autre exercice…</option>${opts()}
+                          </select>
+                        </div>`
+                      : ''
+                  }
+                  ${fields(e, `active.ex[${i}]`)}
+                  <div class="set">
+                    <small>Série</small>
+                    <small>Précédent</small>
+                    <small>kg</small>
+                    <small>Reps</small>
+                    <small>Fait</small>
+                  </div>
+                  ${e.s
+                    .map((s, j) => {
+                      const q = h?.s[j];
+                      return `<div class="set ${s.ok ? 'done' : ''}">
+                        <button onclick="active.ex[${i}].s[${j}].d^=1;keep();render()" title="Dégressive">${s.d ? 'D' : j + 1}</button>
+                        <span class="m">${q ? q.k + ' × ' + q.r : '—'}</span>
+                        <input type="number" step="any" inputmode="decimal" placeholder="${q ? q.k : ''}" value="${s.k}" oninput="active.ex[${i}].s[${j}].k=this.value;keep()">
+                        <input type="number" step="any" inputmode="decimal" placeholder="${q ? q.r : ''}" value="${s.r}" oninput="active.ex[${i}].s[${j}].r=this.value;keep()">
+                        <button onclick="check(${i},${j})" aria-label="Valider">✓</button>
+                      </div>`;
+                    })
+                    .join('')}
+                  <div class="row">
+                    <button class="g" onclick="active.ex[${i}].s.push({k:'',r:''});keep();render()">Ajouter une série</button>
+                    <button class="g" onclick="addDrop(${i})">Ajouter une dégressive</button>
+                    <button onclick="if(active.ex[${i}].s.length){active.ex[${i}].s.pop();keep();render()}">Retirer</button>
+                  </div>
+                </div>`;
+              })
+              .join('') +
+            `<button class="p full" onclick="finish()">Terminer la séance</button>
+            <div class="row">
+              <button class="full" onclick="if(confirm('Abandonner sans enregistrer ?')){active=null;keep();stopT();go('workout')}">Abandonner</button>
+            </div>`
+          );
+        },
+        profile() {
+          return `<h1>Profil</h1>
+            <div class="subnav">
+              <button class="${sub === 'plans' ? 'on' : ''}" onclick="go('profile','plans')">Séances</button>
+              <button class="${sub === 'stats' ? 'on' : ''}" onclick="go('profile','stats')">Suivi</button>
+              <button class="${sub === 'setup' ? 'on' : ''}" onclick="go('profile','setup')">Réglages</button>
+            </div>
+            ${profileViews[sub]()}`;
+        },
+      };
 
       // ============================================================
       // ACTIONS DES ÉCRANS
-      // Enregistrer, ajouter un exercice, importer, exporter, afficher.
       // ============================================================
-
       function move(i) {
         if (i) {
           [edit.ex[i - 1], edit.ex[i]] = [edit.ex[i], edit.ex[i - 1]];
@@ -686,7 +777,8 @@
         const i = main.plans.findIndex((p) => p.id === edit.id);
         i < 0 ? main.plans.push(edit) : (main.plans[i] = edit);
         saveMain();
-        go('plans');
+        edit = null;
+        render();
       }
       function addEx() {
         const n = $('#xn').value.trim();
@@ -721,10 +813,8 @@
       function render() {
         $('#app').innerHTML = views[tab]();
         $('#nav').innerHTML = [
-          ['plans', 'Séances'],
-          ['train', 'En cours'],
-          ['stats', 'Progrès'],
-          ['setup', 'Réglages'],
+          ['workout', active ? 'Séance en cours' : 'Séance'],
+          ['profile', 'Profil'],
         ]
           .map(
             ([k, l]) =>
@@ -733,12 +823,9 @@
           .join('');
       }
 
-
       // ============================================================
       // CONNEXION PAR E-MAIL ET MOT DE PASSE
-      // Connexion, création de compte, mot de passe oublié.
       // ============================================================
-
       async function auth(mode) {
         const a = firebase.auth(),
           m = $('#em').value.trim(),
@@ -767,12 +854,9 @@
         }
       }
 
-
       // ============================================================
       // DÉMARRAGE
-      // Point de départ : chargement des données puis premier affichage.
       // ============================================================
-
       if (!cloud) {
         main = load('main', main);
         logs = load('logs', []);
@@ -787,17 +871,17 @@
             $('#nav').innerHTML = '';
             $('#app').innerHTML =
               `<h1>Carnet de muscu</h1>
-                <form class="c" onsubmit="event.preventDefault();auth('in')">
+              <form class="c" onsubmit="event.preventDefault();auth('in')">
                 <input id="em" class="full" type="email" autocomplete="username" placeholder="Adresse e-mail" required>
                 <div class="row">
-                <input id="pw" class="full" type="password" autocomplete="current-password" placeholder="Mot de passe (6 caractères minimum)">
+                  <input id="pw" class="full" type="password" autocomplete="current-password" placeholder="Mot de passe (6 caractères minimum)">
                 </div>
                 <button class="p full">Se connecter</button>
                 <div class="row">
-                <button type="button" class="g" onclick="auth('up')">Créer un compte</button>
-                <button type="button" class="g" onclick="auth('reset')">Mot de passe oublié</button>
+                  <button type="button" class="g" onclick="auth('up')">Créer un compte</button>
+                  <button type="button" class="g" onclick="auth('reset')">Mot de passe oublié</button>
                 </div>
-                </form>`;
+              </form>`;
             return;
           }
           try {
