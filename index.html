@@ -218,6 +218,8 @@
       /* ===== SUIVI : calendrier, barres, mesures ===== */
       .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; margin-bottom: 6px; }
       .cal span:not(:empty) { padding: 8px 0; border-radius: 8px; border: 2px solid transparent; }
+      .cal span[role] { cursor: pointer; }
+      .cal .ouvert { outline: 3px solid var(--ac); }
       .cal .auj { font-weight: 600; text-decoration: underline; }
       .cal .fait { background: #1f9d55; color: #fff; }
       .cal .choisi { border-color: var(--tx); }
@@ -327,6 +329,36 @@
         db,
         user;
 
+      // Exercices ajoutés par tous les utilisateurs (collection Firestore « exercices »)
+      let partages = [];
+      const TYPES = ['Polyarticulaire', 'Isolation'];
+      const idExo = (n) => encodeURIComponent(n).replace(/\./g, '%2E');
+      async function chargerPartages() {
+        try {
+          const docs = (await db.collection('exercices').get()).docs.map((d) => d.data());
+          // On écarte toute donnée mal formée, car elle vient d'autres personnes
+          partages = docs.filter(
+            (e) => typeof e.n === 'string' && e.n.length <= 80 && Object.hasOwn(BASE, e.g) && TYPES.includes(e.t),
+          );
+        } catch (e) {
+          console.warn('Exercices partagés illisibles :', e.message);
+        }
+      }
+      async function publier(e) {
+        await db.collection('exercices').doc(idExo(e.n)).set({ n: e.n, g: e.g, t: e.t, par: user.uid });
+        partages = partages.filter((x) => x.n !== e.n).concat({ n: e.n, g: e.g, t: e.t });
+      }
+      async function partagerMiens() {
+        const reste = main.custom.filter((c) => !partages.some((p) => p.n === c.n));
+        if (!confirm(`Rendre ${reste.length} exercice(s) visible(s) par tous ?`)) return;
+        try {
+          for (const e of reste) await publier(e);
+          render();
+        } catch (e) {
+          alert('Partage impossible : ' + e.message);
+        }
+      }
+
       const exos = () =>
         Object.entries(BASE)
           .flatMap(([g, v]) =>
@@ -337,7 +369,8 @@
                 .map((n) => ({ n, g, t: i ? 'Isolation' : 'Polyarticulaire' })),
             ),
           )
-          .concat(main.custom);
+          .concat(partages, main.custom)
+          .filter((e, i, t) => t.findIndex((x) => x.n === e.n) === i);
       const info = (n) =>
         exos().find((e) => e.n === n) || { n, g: 'Autre', t: 'Isolation' };
       const opts = (v) =>
@@ -603,17 +636,99 @@
         cases += '<span></span>'.repeat((premier.getDay() + 6) % 7);
         for (let j = 1; j <= nbJours; j++) {
           const d = iso(new Date(premier.getFullYear(), premier.getMonth(), j, 12));
-          cases += `<span class="${faits.has(d) ? 'fait' : ''} ${joursChoisis.has(d) ? 'choisi' : ''} ${d === iso(auj) ? 'auj' : ''}">${j}</span>`;
+          cases += `<span ${faits.has(d) ? `onclick="choisirJour('${d}')" role="button" tabindex="0"` : ''} class="${d === jour ? 'ouvert' : ''} ${faits.has(d) ? 'fait' : ''} ${joursChoisis.has(d) ? 'choisi' : ''} ${d === iso(auj) ? 'auj' : ''}">${j}</span>`;
         }
         return `<div class="c">
           <div class="row">
-            <button onclick="mois--;render()" aria-label="Mois précédent">‹</button>
+            <button onclick="mois--;jour=null;brouillon=null;render()" aria-label="Mois précédent">‹</button>
             <h3 class="g mois">${premier.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })}</h3>
-            <button onclick="mois++;render()" aria-label="Mois suivant" ${mois >= 0 ? 'disabled' : ''}>›</button>
+            <button onclick="mois++;jour=null;brouillon=null;render()" aria-label="Mois suivant" ${mois >= 0 ? 'disabled' : ''}>›</button>
           </div>
           <div class="cal">${cases}</div>
-          <small>Vert : entraînement. Contour : sélection ci-dessus travaillée.</small>
-        </div>`;
+          <small>Vert : entraînement (touche le jour pour voir la séance). Contour : sélection travaillée.</small>
+        </div>${detailJour()}`;
+      }
+
+      // ---- Séance d'un jour : consulter, modifier, supprimer ----
+      let jour = null,
+        brouillon = null; // copie de la séance en cours de modification
+      function choisirJour(d) {
+        jour = jour === d ? null : d;
+        brouillon = null;
+        render();
+      }
+      function detailJour() {
+        return logs
+          .filter((l) => l.date === jour)
+          .map((l) => (brouillon?.id === l.id ? formulaire() : lecture(l)))
+          .join('');
+      }
+      const lecture = (l) => `<div class="c">
+        <h3>${esc(l.name)}, ${fr(l.date)}</h3>
+        ${l.ex
+          .map(
+            (e) => `<p><b>${esc(e.n)}</b><br>${e.s.map((s) => `${esc(s.k)} × ${esc(s.r)}${s.d ? ' (D)' : ''}`).join(', ')}
+              <br><small>${[e.tempo && 'Tempo ' + esc(e.tempo), e.rest && 'Repos ' + esc(e.rest) + ' s', e.notes && esc(e.notes)].filter(Boolean).join('. ')}</small></p>`,
+          )
+          .join('')}
+        <div class="row">
+          <button class="p g" data-id="${esc(l.id)}" onclick="modifier(this.dataset.id)">Modifier</button>
+          <button data-id="${esc(l.id)}" onclick="supprimer(this.dataset.id)">Supprimer la séance</button>
+        </div>
+      </div>`;
+      const formulaire = () => `<div class="c">
+        <h3>Modifier la séance</h3>
+        <label><small>Date</small><input class="full" type="date" value="${esc(brouillon.date)}" onchange="brouillon.date=this.value"></label>
+        ${brouillon.ex
+          .map(
+            (e, i) => `<div class="row"><b class="g">${esc(e.n)}</b><button onclick="brouillon.ex.splice(${i},1);render()">Retirer l’exercice</button></div>
+            ${e.s
+              .map(
+                (s, j) => `<div class="set">
+                <button onclick="brouillon.ex[${i}].s[${j}].d=!brouillon.ex[${i}].s[${j}].d;render()">${s.d ? 'D' : j + 1}</button>
+                <small>kg × reps</small>
+                <input type="number" step="any" value="${esc(s.k)}" oninput="brouillon.ex[${i}].s[${j}].k=this.value">
+                <input type="number" step="any" value="${esc(s.r)}" oninput="brouillon.ex[${i}].s[${j}].r=this.value">
+                <button onclick="brouillon.ex[${i}].s.splice(${j},1);render()" aria-label="Retirer la série">✕</button>
+              </div>`,
+              )
+              .join('')}
+            <button onclick="brouillon.ex[${i}].s.push({k:'',r:'',d:false});render()">Ajouter une série</button>`,
+          )
+          .join('')}
+        <div class="row">
+          <button class="p g" onclick="enregistrerModif()">Enregistrer</button>
+          <button onclick="brouillon=null;render()">Annuler</button>
+        </div>
+      </div>`;
+      function modifier(id) {
+        brouillon = structuredClone(logs.find((l) => l.id === id));
+        render();
+      }
+      function enregistrerModif() {
+        const ex = brouillon.ex
+          .map((e) => ({
+            ...e,
+            s: e.s.filter((s) => s.k !== '' && +s.r > 0).map((s) => ({ k: +s.k, r: +s.r, d: !!s.d })),
+          }))
+          .filter((e) => e.s.length);
+        if (!brouillon.date || !ex.length)
+          return alert('Il faut une date et au moins une série complète. Sinon, supprime la séance.');
+        saveLog({ ...brouillon, ex });
+        jour = brouillon.date;
+        const d = new Date(jour + 'T12:00'),
+          auj = new Date();
+        mois = (d.getFullYear() - auj.getFullYear()) * 12 + d.getMonth() - auj.getMonth();
+        brouillon = null;
+        render();
+      }
+      function supprimer(id) {
+        if (!confirm('Supprimer définitivement cette séance ?')) return;
+        logs = logs.filter((l) => l.id !== id);
+        if (cloud) ref().collection('logs').doc(id).delete().catch(fail);
+        else save('logs', logs);
+        brouillon = null;
+        render();
       }
 
       const suivi = {
@@ -801,7 +916,17 @@
               </div>
               <button class="p full" onclick="addEx()">Ajouter</button>
             </div>
-            <button class="full" onclick="exp()">Télécharger une copie de mes données</button>
+            <div class="c">
+              <h2>Exporter mes données</h2>
+              <button class="p full" onclick="expCSV()">Historique (tableur, .csv)</button>
+              <div class="row"><button class="full" onclick="exp()">Toutes mes données (.json)</button></div>
+              <small>Le fichier .json contient le compte, les séances préparées, l'historique, les mesures et les exercices ajoutés.</small>
+            </div>
+            ${
+              cloud && main.custom.some((c) => !partages.some((p) => p.n === c.n))
+                ? `<button class="full" onclick="partagerMiens()">Partager mes anciens exercices ajoutés</button>`
+                : ''
+            }
             ${
               cloud
                 ? `<div class="row">
@@ -924,14 +1049,22 @@
         edit = null;
         render();
       }
-      function addEx() {
-        const n = $('#xn').value.trim();
-        if (!n || exos().some((e) => e.n === n))
-          return alert('Nom vide ou déjà utilisé.');
-        main.custom.push({ n, g: $('#xg').value, t: $('#xt').value });
-        saveMain();
-        $('#xn').value = '';
-        alert('Exercice ajouté.');
+      async function addEx() {
+        const n = $('#xn').value.trim(),
+          e = { n, g: $('#xg').value, t: $('#xt').value };
+        if (!n || n.length > 80 || /[,|]/.test(n) || exos().some((x) => x.n.toLowerCase() === n.toLowerCase()))
+          return alert('Nom vide, trop long, déjà utilisé, ou contenant « , » ou « | ».');
+        try {
+          if (cloud) await publier(e);
+          else {
+            main.custom.push(e);
+            saveMain();
+          }
+          $('#xn').value = '';
+          alert(cloud ? 'Exercice ajouté pour tous les utilisateurs.' : 'Exercice ajouté sur cet appareil.');
+        } catch (err) {
+          alert('Ajout impossible : ' + err.message);
+        }
       }
       async function imp(f) {
         try {
@@ -946,13 +1079,35 @@
           alert('Fichier illisible.');
         }
       }
-      function exp() {
+      function telecharger(nom, contenu, type) {
         const a = document.createElement('a');
-        a.href = URL.createObjectURL(
-          new Blob([JSON.stringify({ main, logs })], { type: 'application/json' }),
-        );
-        a.download = 'carnet-muscu.json';
+        a.href = URL.createObjectURL(new Blob([contenu], { type }));
+        a.download = nom;
         a.click();
+      }
+      function exp() {
+        const data = {
+          exporteLe: new Date().toISOString(),
+          compte: cloud ? { email: user.email, id: user.uid } : null,
+          main,
+          logs,
+          seanceEnCours: active,
+        };
+        telecharger('carnet-muscu.json', JSON.stringify(data, null, 2), 'application/json');
+      }
+      function expCSV() {
+        // Guillemets doublés, et apostrophe devant les textes qu'un tableur prendrait pour une formule
+        const c = (v) => '"' + String(v ?? '').replace(/^[=+@-]/, "'$&").replace(/"/g, '""') + '"';
+        const virgule = (v) => String(v).replace('.', ',');
+        const lignes = [['Date', 'Séance', 'Exercice', 'Série', 'Charge (kg)', 'Reps', 'Dégressive', 'Tempo', 'Repos (s)', 'Notes']];
+        logs.forEach((l) =>
+          l.ex.forEach((e) =>
+            e.s.forEach((s, j) =>
+              lignes.push([l.date, l.name, e.n, j + 1, virgule(s.k), virgule(s.r), s.d ? 'oui' : '', e.tempo, e.rest, e.notes]),
+            ),
+          ),
+        );
+        telecharger('historique-muscu.csv', '\ufeff' + lignes.map((l) => l.map(c).join(';')).join('\r\n'), 'text/csv');
       }
       function render() {
         $('#app').innerHTML = views[tab]();
@@ -1031,6 +1186,7 @@
           }
           try {
             const m = await ref().get();
+            await chargerPartages();
             main = { plans: [], custom: [], ...m.data() };
             logs = (await ref().collection('logs').get()).docs
               .map((d) => d.data())
