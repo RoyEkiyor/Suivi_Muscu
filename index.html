@@ -230,6 +230,17 @@
       .barre b { text-align: right; font-size: 0.85rem; }
       .mesures { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 6px 0; }
       nav button.gear { flex: 0 0 64px; font-size: 1.5rem; padding: 6px 2px; }
+
+      /* ===== POIGNÉE, REPS VISÉES, REPOS ===== */
+      .poignee { touch-action: none; cursor: grab; user-select: none; border: 0; background: none; padding: 9px 4px; font-size: 1.3rem; line-height: 1; color: var(--mut); }
+      .cible { outline: 3px dashed var(--ac); }
+      .repos { align-items: flex-end; flex-wrap: nowrap; }
+      .repos input, .repos button { height: 44px; }
+      .reps { display: flex; gap: 6px; align-items: center; }
+      .reps input { width: 56px; text-align: center; }
+      .pause { border: 1px dashed var(--line); border-radius: 12px; padding: 8px 12px; text-align: center; }
+      .pause .row { justify-content: center; }
+      .pause b { font: 700 1.6rem 'Barlow Condensed', sans-serif; min-width: 56px; }
     </style>
   </head>
   <body>
@@ -237,8 +248,8 @@
     <main id="app">Chargement…</main>
     <!-- ===== CHRONOMÈTRE ===== -->
     <div id="timer">
-      <b id="tv"></b><button onclick="adj(-15)">−15 s</button
-      ><button onclick="adj(15)">+15 s</button><button onclick="stopT()">Passer</button>
+      <b id="tv"></b><button onclick="adj(-30)">−30 s</button
+      ><button onclick="adj(30)">+30 s</button><button onclick="stopT()">Passer</button>
     </div>
     <!-- ===== MENU ===== -->
     <nav id="nav"></nav>
@@ -410,7 +421,7 @@
             s: l.ex.filter((e) => e.n === n).flatMap((e) => e.s),
           }));
       const fr = (d) => d.split('-').reverse().join('/');
-      const blank = (n) => ({ n, sets: 3, reps: '8-12', tempo: '', rest: 120, notes: '' });
+      const blank = (n) => ({ n, sets: 3, reps: '8-12', tempo: '', rest: 120, pause: 180, notes: '' });
 
       function start(i) {
         if (active && !confirm('Abandonner la séance en cours ?')) return;
@@ -431,6 +442,7 @@
         if (s) sub = s;
         edit = null;
         swap = -1;
+        nouveau = -1;
         render();
       }
 
@@ -583,7 +595,7 @@
       // Sous-onglets dans profile : plans, stats, setup
       // ============================================================
       const fields = (e, path) =>
-        `<div class="row">
+        `<div class="row repos">
           <label class="g">
           <small>Tempo (4 chiffres)</small>
           <input class="full" inputmode="numeric" maxlength="4" placeholder="3010" value="${esc(e.tempo)}" oninput="this.value=this.value.replace(/[^0-9xX]/g,'');${path}.tempo=this.value;keep()">
@@ -592,7 +604,7 @@
           <small>Repos (s)</small>
           <input class="full" type="number" min="0" step="15" value="${esc(e.rest)}" oninput="${path}.rest=+this.value;keep()">
           </label>
-          <button onclick="startT(${path}.rest)">Chrono</button>
+          <button onclick="startT(${path}.rest)">Lancer Repos</button>
           </div>`;
 
       // ============================================================
@@ -838,6 +850,81 @@
         render();
       }
 
+      // ---- Reps visées : « 10 » ou « 10-12 » ----
+      function champReps(e, i) {
+        const [a = '', b = ''] = String(e.reps ?? '').split('-');
+        const champ = (v, nom) =>
+          `<input class="${nom}" inputmode="numeric" maxlength="2" value="${esc(v)}" aria-label="Reps ${nom}" oninput="majReps(this,${i})">`;
+        return `<div><small>Reps visées</small><div class="reps">${champ(a, 'min')}<span style="visibility:${b ? 'visible' : 'hidden'}">-</span>${champ(b, 'max')}</div></div>`;
+      }
+      function majReps(el, i) {
+        el.value = el.value.replace(/\D/g, '').slice(0, 2);
+        const zone = el.parentNode,
+          a = zone.querySelector('.min').value,
+          b = zone.querySelector('.max').value;
+        zone.querySelector('span').style.visibility = b ? 'visible' : 'hidden';
+        edit.ex[i].reps = a && b ? a + '-' + b : a || b;
+      }
+
+      // ---- Repos entre deux exercices (3 min par défaut) ----
+      const mmss = (s) => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+      const pauseBloc = (e, path) => `<div class="pause">
+        <small>Repos avant l’exercice suivant</small>
+        <div class="row">
+          <button onclick="${path}.pause=Math.max(0,(${path}.pause??180)-30);keep();render()">−30 s</button>
+          <b>${mmss(e.pause ?? 180)}</b>
+          <button onclick="${path}.pause=(${path}.pause??180)+30;keep();render()">+30 s</button>
+          <button class="p" onclick="startT(${path}.pause??180)">Lancer Repos</button>
+        </div>
+      </div>`;
+
+      // ---- Déplacer un exercice en glissant la poignée ----
+      function glisser(ev, depart) {
+        ev.preventDefault();
+        let arrivee = depart;
+        const bouge = (m) => {
+          const bloc = document.elementFromPoint(m.clientX, m.clientY)?.closest('[data-i]');
+          document.querySelectorAll('.cible').forEach((x) => x.classList.remove('cible'));
+          if (bloc) {
+            arrivee = +bloc.dataset.i;
+            bloc.classList.add('cible');
+          }
+          // Fait défiler la page près des bords
+          if (m.clientY < 80) scrollBy(0, -12);
+          else if (m.clientY > innerHeight - 120) scrollBy(0, 12);
+        };
+        const fin = (f) => {
+          removeEventListener('pointermove', bouge);
+          removeEventListener('pointerup', fin);
+          removeEventListener('pointercancel', fin);
+          if (f.type === 'pointerup' && arrivee !== depart) edit.ex.splice(arrivee, 0, ...edit.ex.splice(depart, 1));
+          nouveau = -1;
+          render();
+        };
+        addEventListener('pointermove', bouge);
+        addEventListener('pointerup', fin);
+        addEventListener('pointercancel', fin);
+      }
+
+      // ---- Bouton + : créer un exercice depuis la séance ----
+      let nouveau = -1;
+      const formNouveau = (i) => `<div class="c" style="background:var(--bg)">
+        <input id="nn" class="full" placeholder="Nom du nouvel exercice">
+        <div class="row">
+          <select id="ng" class="g">${Object.keys(BASE).map((g) => `<option>${g}</option>`).join('')}</select>
+          <select id="nt"><option>Polyarticulaire</option><option>Isolation</option></select>
+        </div>
+        <button class="p full" onclick="ajouterIci(${i})">Créer et choisir</button>
+      </div>`;
+      async function ajouterIci(i) {
+        const cible = edit.ex[i];
+        const e = await creer($('#nn').value, $('#ng').value, $('#nt').value);
+        if (!e) return;
+        cible.n = e.n;
+        nouveau = -1;
+        render();
+      }
+
       const profileViews = {
         plans() {
           if (edit) {
@@ -845,28 +932,27 @@
               <input class="full" placeholder="Nom (ex. Push 1)" value="${esc(edit.name)}" oninput="edit.name=this.value">
               ${edit.ex
                 .map(
-                  (e, i) => `<div class="c">
-                <div class="row">
+                  (e, i) => `<div class="c" data-i="${i}">
+                <div class="row" style="flex-wrap:nowrap">
+                  <button class="poignee" onpointerdown="glisser(event,${i})" aria-label="Déplacer l’exercice">⠿</button>
                   <select class="g" onchange="edit.ex[${i}].n=this.value">${opts(e.n)}</select>
-                  <button onclick="move(${i})" aria-label="Monter">↑</button>
-                  <button onclick="edit.ex.splice(${i},1);render()" aria-label="Retirer">✕</button>
+                  <button onclick="nouveau=nouveau===${i}?-1:${i};render()" aria-label="Créer un exercice">+</button>
+                  <button onclick="edit.ex.splice(${i},1);nouveau=-1;render()" aria-label="Retirer">✕</button>
                 </div>
+                ${nouveau === i ? formNouveau(i) : ''}
                 <div class="row">
                   <label class="g">
                     <small>Séries</small>
                     <input class="full" type="number" min="1" value="${e.sets}" oninput="edit.ex[${i}].sets=+this.value||1">
                   </label>
-                  <label class="g">
-                    <small>Reps visées</small>
-                    <input class="full" value="${esc(e.reps)}" oninput="edit.ex[${i}].reps=this.value">
-                  </label>
+                  ${champReps(e, i)}
                 </div>
                 ${fields(e, `edit.ex[${i}]`)}
                 <label>
                   <small>Notes (réglage machine, ressenti, etc.)</small>
                   <textarea class="full" placeholder="Ex. siège niveau 3, descente contrôlée…" oninput="edit.ex[${i}].notes=this.value">${esc(e.notes || '')}</textarea>
                 </label>
-              </div>`,
+              </div>${i < edit.ex.length - 1 ? pauseBloc(e, `edit.ex[${i}]`) : ''}`,
                 )
                 .join('')}
               <button class="full" onclick="edit.ex.push(blank(exos()[0].n));render()">Ajouter un exercice</button>
@@ -1009,7 +1095,7 @@
                     <button class="g" onclick="addDrop(${i})">Ajouter une dégressive</button>
                     <button onclick="if(active.ex[${i}].s.length){active.ex[${i}].s.pop();keep();render()}">Retirer</button>
                   </div>
-                </div>`;
+                </div>${i < active.ex.length - 1 ? pauseBloc(e, `active.ex[${i}]`) : ''}`;
               })
               .join('') +
             `<button class="p full" onclick="finish()">Terminer la séance</button>
@@ -1034,12 +1120,6 @@
       // ============================================================
       // ACTIONS DES ÉCRANS
       // ============================================================
-      function move(i) {
-        if (i) {
-          [edit.ex[i - 1], edit.ex[i]] = [edit.ex[i], edit.ex[i - 1]];
-          render();
-        }
-      }
       function savePlan() {
         if (!edit.name.trim() || !edit.ex.length)
           return alert('Donne un nom et au moins un exercice.');
@@ -1049,22 +1129,30 @@
         edit = null;
         render();
       }
-      async function addEx() {
-        const n = $('#xn').value.trim(),
-          e = { n, g: $('#xg').value, t: $('#xt').value };
-        if (!n || n.length > 80 || /[,|]/.test(n) || exos().some((x) => x.n.toLowerCase() === n.toLowerCase()))
-          return alert('Nom vide, trop long, déjà utilisé, ou contenant « , » ou « | ».');
+      // Crée un exercice (partagé si Firebase est actif) et le renvoie
+      async function creer(nom, g, t) {
+        const n = nom.trim(),
+          e = { n, g, t };
+        if (!n || n.length > 80 || /[,|]/.test(n) || exos().some((x) => x.n.toLowerCase() === n.toLowerCase())) {
+          alert('Nom vide, trop long, déjà utilisé, ou contenant « , » ou « | ».');
+          return null;
+        }
         try {
           if (cloud) await publier(e);
           else {
             main.custom.push(e);
             saveMain();
           }
-          $('#xn').value = '';
-          alert(cloud ? 'Exercice ajouté pour tous les utilisateurs.' : 'Exercice ajouté sur cet appareil.');
+          return e;
         } catch (err) {
           alert('Ajout impossible : ' + err.message);
+          return null;
         }
+      }
+      async function addEx() {
+        if (!(await creer($('#xn').value, $('#xg').value, $('#xt').value))) return;
+        $('#xn').value = '';
+        alert('Exercice ajouté.');
       }
       async function imp(f) {
         try {
@@ -1198,6 +1286,5 @@
         });
       }
     </script>
-    <script src="bibliotheque.js"></script>
   </body>
 </html>
