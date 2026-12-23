@@ -130,16 +130,24 @@
       /* ===== LIGNES DE SÉRIES ===== */
       .set {
         display: grid;
-        grid-template-columns: 34px 1fr 72px 72px 46px;
-        gap: 6px;
+        grid-template-columns: 34px 1fr 64px 64px 86px 46px;
+        gap: 4px;
         align-items: center;
         margin: 4px 0;
         padding: 3px;
         border-radius: 8px;
       }
-      .set input {
+      .set.edit {
+        grid-template-columns: 34px 1fr 72px 72px 46px;
+      }
+      .set input,
+      .set select {
         width: 100%;
         text-align: center;
+        padding: 9px 4px;
+      }
+      .set select {
+        font-size: 0.85rem;
       }
       .done {
         background: var(--ok);
@@ -337,6 +345,7 @@
         sub = 'plans', // 'plans', 'stats' ou 'setup'
         edit = null,
         swap = -1,
+        ajoutExo = false,
         sel = '',
         db,
         user;
@@ -344,6 +353,7 @@
       // Exercices ajoutés par tous les utilisateurs (collection Firestore « exercices »)
       let partages = [];
       const TYPES = ['Polyarticulaire', 'Isolation'];
+      const ECHEC_OPTS = ['Oui', '1-2 Rep', '3+ Rep'];
       const idExo = (n) => encodeURIComponent(n).replace(/\./g, '%2E');
       async function chargerPartages() {
         try {
@@ -432,11 +442,23 @@
           debut: Date.now(),
           ex: p.ex.map((e) => ({
             ...e,
-            s: Array.from({ length: e.sets + (e.drops || 0) }, (_, j) => ({ k: '', r: '', ...(j >= e.sets && { d: 1 }) })),
+            s: Array.from({ length: e.sets + (e.drops || 0) }, (_, j) => ({ k: '', r: '', e: '', ...(j >= e.sets && { d: 1 }) })),
           })),
         };
         keep();
         go('workout');
+      }
+
+      function ajouterExoActif() {
+        const n = $('#add-exo-sel').value;
+        if (!n) return;
+        active.ex.push({
+          ...blank(n),
+          s: Array.from({ length: 3 }, () => ({ k: '', r: '', e: '' })),
+        });
+        ajoutExo = false;
+        keep();
+        render();
       }
 
       function go(t, s) {
@@ -444,6 +466,7 @@
         if (s) sub = s;
         edit = null;
         swap = -1;
+        ajoutExo = false;
         nouveau = -1;
         render();
       }
@@ -469,12 +492,12 @@
           active.ex.splice(i + 1, 0, {
             ...e,
             n,
-            s: e.s.filter((s) => !s.ok).map((s) => ({ k: '', r: '', d: s.d })),
+            s: e.s.filter((s) => !s.ok).map((s) => ({ k: '', r: '', e: '', d: s.d })),
           });
           e.s = e.s.filter((s) => s.ok);
         } else {
           e.n = n;
-          e.s = e.s.map((s) => ({ k: '', r: '', d: s.d }));
+          e.s = e.s.map((s) => ({ k: '', r: '', e: '', d: s.d }));
         }
         swap = -1;
         keep();
@@ -518,7 +541,7 @@
           }
         }
         const dropK = isNaN(lastK) ? '' : Math.round(lastK * 0.75 * 2) / 2;
-        e.s.push({ k: dropK, r: '', d: 1 });
+        e.s.push({ k: dropK, r: '', e: '', d: 1 });
         keep();
         render();
       }
@@ -531,7 +554,15 @@
             tempo: e.tempo,
             rest: e.rest,
             notes: e.notes || '',
-            s: e.s.filter((s) => s.ok).map((s) => ({ k: +s.k, r: +s.r, d: !!s.d, ...(s.av !== undefined && { av: s.av, avType: s.avType }) })),
+            s: e.s
+              .filter((s) => s.ok)
+              .map((s) => ({
+                k: +s.k,
+                r: +s.r,
+                d: !!s.d,
+                ...(s.e && { e: s.e }),
+                ...(s.av !== undefined && { av: s.av, avType: s.avType }),
+              })),
           }))
           .filter((e) => e.s.length);
         if (!ex.length) return alert('Valide au moins une série.');
@@ -714,11 +745,13 @@
           .join('');
       }
       const lecture = (l) => `<div class="c">
-        <h3>${esc(l.name)}, ${fr(l.date)}</h3>
-        ${l.duree ? `<small>Durée de la séance : ${duree(l.duree)}</small>` : ''}
+        <div class="row">
+          <h3 class="g" style="margin:0">${esc(l.name)}, ${fr(l.date)}</h3>
+          ${l.duree ? `<small>${duree(l.duree)}</small>` : ''}
+        </div>
         ${l.ex
           .map(
-            (e) => `<p><b>${esc(e.n)}</b><br>${e.s.map((s) => `${esc(s.k)} × ${esc(s.r)}${s.d ? ' (D)' : ''}${s.av !== undefined ? `, repos ${mmss(+s.av)}` : ''}`).join(' · ')}
+            (e) => `<p><b>${esc(e.n)}</b><br>${e.s.map((s) => `${esc(s.k)} × ${esc(s.r)}${s.d ? ' (D)' : ''}${s.e ? ` [échec : ${esc(s.e)}]` : ''}${s.av !== undefined ? `, repos ${mmss(+s.av)}` : ''}`).join(' · ')}
               <br><small>${[e.tempo && 'Tempo ' + esc(e.tempo), e.rest && 'Repos ' + esc(e.rest) + ' s', e.notes && esc(e.notes)].filter(Boolean).join('. ')}</small></p>`,
           )
           .join('')}
@@ -735,7 +768,7 @@
             (e, i) => `<div class="row"><b class="g">${esc(e.n)}</b><button onclick="brouillon.ex.splice(${i},1);render()">Retirer l’exercice</button></div>
             ${e.s
               .map(
-                (s, j) => `<div class="set">
+                (s, j) => `<div class="set edit">
                 <button onclick="brouillon.ex[${i}].s[${j}].d=!brouillon.ex[${i}].s[${j}].d;render()">${s.d ? 'D' : j + 1}</button>
                 <small>kg × reps</small>
                 <input type="number" step="any" value="${esc(s.k)}" oninput="brouillon.ex[${i}].s[${j}].k=this.value">
@@ -1150,6 +1183,7 @@
                     <small>Précédent</small>
                     <small>kg</small>
                     <small>Reps</small>
+                    <small>Échec</small>
                     <small>Fait</small>
                   </div>
                   ${e.s
@@ -1160,18 +1194,32 @@
                         <span class="m">${q ? q.k + ' × ' + q.r : '—'}</span>
                         <input type="number" step="any" inputmode="decimal" placeholder="${q ? q.k : ''}" value="${s.k}" oninput="active.ex[${i}].s[${j}].k=this.value;keep()">
                         <input type="number" step="any" inputmode="decimal" placeholder="${q ? q.r : ''}" value="${s.r}" oninput="active.ex[${i}].s[${j}].r=this.value;keep()">
+                        <select aria-label="Échec musculaire" onchange="active.ex[${i}].s[${j}].e=this.value;keep()">
+                          <option value="">—</option>
+                          ${ECHEC_OPTS.map((o) => `<option value="${esc(o)}" ${s.e === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+                        </select>
                         <button onclick="check(${i},${j})" aria-label="Valider">✓</button>
                       </div>`;
                     })
                     .join('')}
                   <div class="row">
-                    <button class="g" onclick="active.ex[${i}].s.push({k:'',r:''});keep();render()">Ajouter une série</button>
+                    <button class="g" onclick="active.ex[${i}].s.push({k:'',r:'',e:''});keep();render()">Ajouter une série</button>
                     <button class="g" onclick="addDrop(${i})">Ajouter une dégressive</button>
                     <button onclick="if(active.ex[${i}].s.length){active.ex[${i}].s.pop();keep();render()}">Retirer</button>
                   </div>
                 </div>${i < active.ex.length - 1 ? pauseBloc(e, `active.ex[${i}]`) : ''}`;
               })
               .join('') +
+            (ajoutExo
+              ? `<div class="c">
+                  <small>Choisis l'exercice à ajouter</small>
+                  <select id="add-exo-sel" class="full" style="margin:6px 0">${opts(exos()[0].n)}</select>
+                  <div class="row">
+                    <button class="p g" onclick="ajouterExoActif()">Ajouter</button>
+                    <button onclick="ajoutExo=false;render()">Annuler</button>
+                  </div>
+                </div>`
+              : `<button class="full" style="margin-bottom:6px" onclick="ajoutExo=true;render()">Ajouter un exercice</button>`) +
             `<button class="p full" onclick="finish()">Terminer la séance</button>
             <div class="row">
               <button class="full" onclick="if(confirm('Abandonner sans enregistrer ?')){active=null;keep();stopT();go('workout')}">Abandonner</button>
@@ -1262,11 +1310,11 @@
         // Guillemets doublés, et apostrophe devant les textes qu'un tableur prendrait pour une formule
         const c = (v) => '"' + String(v ?? '').replace(/^[=+@-]/, "'$&").replace(/"/g, '""') + '"';
         const virgule = (v) => String(v).replace('.', ',');
-        const lignes = [['Date', 'Séance', 'Exercice', 'Série', 'Charge (kg)', 'Reps', 'Dégressive', 'Tempo', 'Repos prévu (s)', 'Notes', 'Repos réel avant (s)', 'Repos avant une série ou un exercice']];
+        const lignes = [['Date', 'Séance', 'Exercice', 'Série', 'Charge (kg)', 'Reps', 'Échec', 'Dégressive', 'Tempo', 'Repos prévu (s)', 'Notes', 'Repos réel avant (s)', 'Repos avant une série ou un exercice']];
         logs.forEach((l) =>
           l.ex.forEach((e) =>
             e.s.forEach((s, j) =>
-              lignes.push([l.date, l.name, e.n, j + 1, virgule(s.k), virgule(s.r), s.d ? 'oui' : '', e.tempo, e.rest, e.notes, s.av, s.avType]),
+              lignes.push([l.date, l.name, e.n, j + 1, virgule(s.k), virgule(s.r), s.e || '', s.d ? 'oui' : '', e.tempo, e.rest, e.notes, s.av, s.avType]),
             ),
           ),
         );
@@ -1363,3 +1411,4 @@
     </script>
   </body>
 </html>
+```[cite: 1]
