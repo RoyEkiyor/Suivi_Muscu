@@ -127,17 +127,6 @@
         flex: 1;
       }
 
-      /* ===== NOTES D'EXERCICE ===== */
-      .note {
-        margin: 6px 0;
-        padding: 6px 10px;
-        border-left: 3px solid var(--ac);
-        background: var(--bg);
-        border-radius: 0 8px 8px 0;
-        font-size: 0.9rem;
-        white-space: pre-wrap;
-      }
-
       /* ===== LIGNES DE SÉRIES ===== */
       .set {
         display: grid;
@@ -241,6 +230,14 @@
       .pause { border: 1px dashed var(--line); border-radius: 12px; padding: 8px 12px; text-align: center; }
       .pause .row { justify-content: center; }
       .pause b { font: 700 1.6rem 'Barlow Condensed', sans-serif; min-width: 56px; }
+
+      /* ===== NOTES ET REMPLACEMENT D'EXERCICE ===== */
+      .note { display: block; margin-top: 2px; white-space: pre-wrap; }
+      .swap { background: var(--bg); border-radius: 12px; padding: 10px; margin: 10px 0; }
+      .choix { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; text-align: left; margin: 6px 0; padding: 10px 12px; }
+      .choix small { display: block; font-weight: 400; }
+      .choix em { font-style: normal; color: var(--ac); font-size: 1.3rem; }
+      .swap input { width: 100%; border-radius: 999px; padding: 10px 16px; margin-top: 8px; }
     </style>
   </head>
   <body>
@@ -489,6 +486,7 @@
           if (s.k === '' || !(+s.r > 0))
             return alert('Saisis la charge et les répétitions.');
           s.ok = true;
+          s.at = Date.now();
           startT(+e.rest);
         }
         keep();
@@ -521,13 +519,14 @@
       }
 
       function finish() {
+        mesurerRepos(active.ex);
         const ex = active.ex
           .map((e) => ({
             n: e.n,
             tempo: e.tempo,
             rest: e.rest,
             notes: e.notes || '',
-            s: e.s.filter((s) => s.ok).map((s) => ({ k: +s.k, r: +s.r, d: !!s.d })),
+            s: e.s.filter((s) => s.ok).map((s) => ({ k: +s.k, r: +s.r, d: !!s.d, ...(s.av !== undefined && { av: s.av, avType: s.avType }) })),
           }))
           .filter((e) => e.s.length);
         if (!ex.length) return alert('Valide au moins une série.');
@@ -604,7 +603,7 @@
           <small>Repos (s)</small>
           <input class="full" type="number" min="0" step="15" value="${esc(e.rest)}" oninput="${path}.rest=+this.value;keep()">
           </label>
-          <button onclick="startT(${path}.rest)">Lancer Repos</button>
+          ${path.startsWith('edit') ? '' : `<button onclick="startT(${path}.rest)">Lancer Repos</button>`}
           </div>`;
 
       // ============================================================
@@ -679,7 +678,7 @@
         <h3>${esc(l.name)}, ${fr(l.date)}</h3>
         ${l.ex
           .map(
-            (e) => `<p><b>${esc(e.n)}</b><br>${e.s.map((s) => `${esc(s.k)} × ${esc(s.r)}${s.d ? ' (D)' : ''}`).join(', ')}
+            (e) => `<p><b>${esc(e.n)}</b><br>${e.s.map((s) => `${esc(s.k)} × ${esc(s.r)}${s.d ? ' (D)' : ''}${s.av !== undefined ? `, repos ${mmss(+s.av)}` : ''}`).join(' · ')}
               <br><small>${[e.tempo && 'Tempo ' + esc(e.tempo), e.rest && 'Repos ' + esc(e.rest) + ' s', e.notes && esc(e.notes)].filter(Boolean).join('. ')}</small></p>`,
           )
           .join('')}
@@ -721,7 +720,7 @@
         const ex = brouillon.ex
           .map((e) => ({
             ...e,
-            s: e.s.filter((s) => s.k !== '' && +s.r > 0).map((s) => ({ k: +s.k, r: +s.r, d: !!s.d })),
+            s: e.s.filter((s) => s.k !== '' && +s.r > 0).map((s) => ({ ...s, k: +s.k, r: +s.r, d: !!s.d })),
           }))
           .filter((e) => e.s.length);
         if (!brouillon.date || !ex.length)
@@ -874,7 +873,7 @@
           <button onclick="${path}.pause=Math.max(0,(${path}.pause??180)-30);keep();render()">−30 s</button>
           <b>${mmss(e.pause ?? 180)}</b>
           <button onclick="${path}.pause=(${path}.pause??180)+30;keep();render()">+30 s</button>
-          <button class="p" onclick="startT(${path}.pause??180)">Lancer Repos</button>
+          ${path.startsWith('edit') ? '' : `<button class="p" onclick="startT(${path}.pause??180)">Lancer Repos</button>`}
         </div>
       </div>`;
 
@@ -924,6 +923,55 @@
         nouveau = -1;
         render();
       }
+
+      // ---- Remplacer un exercice : conseils puis recherche ----
+      const sansAccent = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      const choix = (x, i) =>
+        `<button class="choix" data-n="${esc(x.n)}" onclick="replace(${i},this.dataset.n)"><span>${esc(x.n)}<small>${esc(x.g)}, ${x.t.toLowerCase()}</small></span><em>⇄</em></button>`;
+      const panneau = (e, i) => `<div class="swap">
+        <small>Conseillés à la place</small>
+        ${similar(e.n).slice(0, 3).map((x) => choix(x, i)).join('') || '<p>Aucun exercice similaire.</p>'}
+        <input type="search" placeholder="🔍 Chercher un autre exercice" aria-label="Chercher un exercice" oninput="chercher(this,${i})">
+        <div></div>
+      </div>`;
+      function chercher(champ, i) {
+        const mots = sansAccent(champ.value).split(' ').filter(Boolean);
+        const trouves = mots.length
+          ? exos().filter((x) => x.n !== active.ex[i].n && mots.every((m) => sansAccent(x.n + ' ' + x.g).includes(m)))
+          : [];
+        champ.nextElementSibling.innerHTML = !mots.length
+          ? ''
+          : trouves.slice(0, 6).map((x) => choix(x, i)).join('') || '<p>Aucun résultat.</p>';
+      }
+
+      // ---- Temps de repos réels : écart entre deux séries validées ----
+      function mesurerRepos(exercices) {
+        const series = exercices
+          .flatMap((e, i) => e.s.filter((s) => s.ok && s.at).map((s) => ({ s, i })))
+          .sort((a, b) => a.s.at - b.s.at);
+        series.forEach((x, k) => {
+          const avant = series[k - 1];
+          delete x.s.av;
+          delete x.s.avType;
+          if (!avant) return;
+          const sec = Math.round((x.s.at - avant.s.at) / 1000);
+          if (sec > 1800) return; // interruption de plus de 30 min : ignorée
+          x.s.av = sec;
+          x.s.avType = avant.i === x.i ? 'serie' : 'exercice';
+        });
+      }
+      const listeRepos = () => {
+        const g = Object.fromEntries(exos().map((e) => [e.n, e.g]));
+        return logs.flatMap((l) =>
+          l.ex.flatMap((e) =>
+            e.s.flatMap((s, j) =>
+              s.av === undefined
+                ? []
+                : [{ date: l.date, seance: l.name, avant: s.avType, exercice: e.n, groupe: g[e.n] || 'Autre', serie: j + 1, secondes: s.av }],
+            ),
+          ),
+        );
+      };
 
       const profileViews = {
         plans() {
@@ -1054,22 +1102,8 @@
                     <button onclick="swap=swap===${i}?-1:${i};render()">Remplacer</button>
                   </div>
                   <small>${esc(a.g)}, ${a.t.toLowerCase()}. Objectif : ${esc(e.reps)} reps${h ? `. Dernière fois le ${fr(h.date)}` : ''}</small>
-                  ${e.notes ? `<div class="note">${esc(e.notes)}</div>` : ''}
-                  ${
-                    swap === i
-                      ? `<div><p>Exercices similaires, le plus proche en premier :</p>${similar(e.n)
-                          .slice(0, 5)
-                          .map(
-                            (x, k) =>
-                              `<button class="full" data-n="${esc(x.n)}" onclick="replace(${i},this.dataset.n)">${k ? '' : 'Conseillé : '}${esc(x.n)} <small>(${x.t.toLowerCase()})</small></button>`,
-                          )
-                          .join('')}
-                          <select class="full" onchange="replace(${i},this.value)">
-                            <option>Autre exercice…</option>${opts()}
-                          </select>
-                        </div>`
-                      : ''
-                  }
+                  ${e.notes ? `<small class="note">${esc(e.notes)}</small>` : ''}
+                  ${swap === i ? panneau(e, i) : ''}
                   ${fields(e, `active.ex[${i}]`)}
                   <div class="set">
                     <small>Série</small>
@@ -1179,6 +1213,7 @@
           compte: cloud ? { email: user.email, id: user.uid } : null,
           main,
           logs,
+          repos: listeRepos(),
           seanceEnCours: active,
         };
         telecharger('carnet-muscu.json', JSON.stringify(data, null, 2), 'application/json');
@@ -1187,11 +1222,11 @@
         // Guillemets doublés, et apostrophe devant les textes qu'un tableur prendrait pour une formule
         const c = (v) => '"' + String(v ?? '').replace(/^[=+@-]/, "'$&").replace(/"/g, '""') + '"';
         const virgule = (v) => String(v).replace('.', ',');
-        const lignes = [['Date', 'Séance', 'Exercice', 'Série', 'Charge (kg)', 'Reps', 'Dégressive', 'Tempo', 'Repos (s)', 'Notes']];
+        const lignes = [['Date', 'Séance', 'Exercice', 'Série', 'Charge (kg)', 'Reps', 'Dégressive', 'Tempo', 'Repos prévu (s)', 'Notes', 'Repos réel avant (s)', 'Repos avant une série ou un exercice']];
         logs.forEach((l) =>
           l.ex.forEach((e) =>
             e.s.forEach((s, j) =>
-              lignes.push([l.date, l.name, e.n, j + 1, virgule(s.k), virgule(s.r), s.d ? 'oui' : '', e.tempo, e.rest, e.notes]),
+              lignes.push([l.date, l.name, e.n, j + 1, virgule(s.k), virgule(s.r), s.d ? 'oui' : '', e.tempo, e.rest, e.notes, s.av, s.avType]),
             ),
           ),
         );
