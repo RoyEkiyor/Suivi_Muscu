@@ -418,16 +418,17 @@
             s: l.ex.filter((e) => e.n === n).flatMap((e) => e.s),
           }));
       const fr = (d) => d.split('-').reverse().join('/');
-      const blank = (n) => ({ n, sets: 3, reps: '8-12', tempo: '', rest: 120, pause: 180, notes: '' });
+      const blank = (n) => ({ n, sets: 3, drops: 0, reps: '8-12', tempo: '', rest: 120, pause: 180, notes: '' });
 
       function start(i) {
         if (active && !confirm('Abandonner la séance en cours ?')) return;
         const p = main.plans[i];
         active = {
           name: p.name,
+          debut: Date.now(),
           ex: p.ex.map((e) => ({
             ...e,
-            s: Array.from({ length: e.sets }, () => ({ k: '', r: '' })),
+            s: Array.from({ length: e.sets + (e.drops || 0) }, (_, j) => ({ k: '', r: '', ...(j >= e.sets && { d: 1 }) })),
           })),
         };
         keep();
@@ -464,7 +465,7 @@
           active.ex.splice(i + 1, 0, {
             ...e,
             n,
-            s: e.s.filter((s) => !s.ok).map(() => ({ k: '', r: '' })),
+            s: e.s.filter((s) => !s.ok).map((s) => ({ k: '', r: '', d: s.d })),
           });
           e.s = e.s.filter((s) => s.ok);
         } else {
@@ -532,7 +533,8 @@
         if (!ex.length) return alert('Valide au moins une série.');
         const d = new Date(),
           date = new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
-        saveLog({ id: uid(), date, name: active.name, ex });
+        const duree = active.debut && Math.round((Date.now() - active.debut) / 1000);
+        saveLog({ id: uid(), date, name: active.name, ex, ...(duree && { duree }) });
         active = null;
         keep();
         stopT();
@@ -612,7 +614,7 @@
       let vue = 'prog', // 'mes', 'prog' ou 'statsG'
         mois = 0, // 0 = mois en cours, -1 = mois précédent
         champMes = 'poids';
-      const MESURES = { poids: 'Poids (kg)', mg: 'Masse grasse (%)', poitrine: 'Poitrine (cm)', taille: 'Tour de taille (cm)', bras: 'Bras (cm)', cuisse: 'Cuisse (cm)' };
+      const MESURES = { poids: 'Poids (kg)', epaules: 'Tour d’épaules (cm)', poitrine: 'Poitrine (cm)', taille: 'Tour de taille (cm)', bras: 'Bras (cm)', cuisse: 'Cuisse (cm)' };
       const iso = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
       const lundi = (date) => {
         const d = new Date(date + 'T12:00');
@@ -636,6 +638,39 @@
             )
             .join('') || '<p>Pas encore de données.</p>'
         }</div>`;
+      }
+
+      const duree = (s) => {
+        const min = Math.max(1, Math.round(s / 60));
+        return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`;
+      };
+
+      // Courbe : temps en abscisse (écarts réels entre les dates), valeur en ordonnée
+      function courbe(titre, points) {
+        if (!points.length) return `<div class="c"><h3>${titre}</h3><p>Pas encore de données.</p></div>`;
+        const t = points.map((p) => Date.parse(p[0])),
+          v = points.map((p) => p[1]),
+          marge = Math.max((Math.max(...v) - Math.min(...v)) * 0.1, 1),
+          bas = Math.min(...v) - marge,
+          haut = Math.max(...v) + marge,
+          x = (i) => (t.length > 1 ? 44 + ((t[i] - t[0]) / (t.at(-1) - t[0])) * 262 : 175),
+          y = (val) => 150 - ((val - bas) / (haut - bas)) * 135;
+        const grille = [bas, (bas + haut) / 2, haut]
+          .map((g) => `<line x1="44" x2="306" y1="${y(g)}" y2="${y(g)}" stroke="var(--line)"/><text x="38" y="${y(g) + 4}" text-anchor="end">${nb(g)}</text>`)
+          .join('');
+        const dates = (t.length > 1 ? [0, 0.5, 1] : [0.5])
+          .map((f) => {
+            const quand = t[0] + (t.at(-1) - t[0]) * f;
+            return `<text x="${t.length > 1 ? 44 + f * 262 : 175}" y="170" text-anchor="middle">${new Date(quand).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: '2-digit' })}</text>`;
+          })
+          .join('');
+        return `<div class="c"><h3>${titre}</h3>
+          <svg viewBox="0 0 330 178" font-size="10" fill="var(--mut)" role="img" aria-label="Courbe : ${titre}">
+            ${grille}${dates}
+            <polyline fill="none" stroke="var(--ac)" stroke-width="2.5" points="${v.map((val, i) => `${x(i)},${y(val)}`).join(' ')}"/>
+            ${v.map((val, i) => `<circle cx="${x(i)}" cy="${y(val)}" r="3.5" fill="var(--ac)"><title>${fr(points[i][0])} : ${nb(val)}</title></circle>`).join('')}
+          </svg>
+          <small>Dernière valeur : ${nb(v.at(-1))}</small></div>`;
       }
 
       function calendrier(joursChoisis) {
@@ -676,6 +711,7 @@
       }
       const lecture = (l) => `<div class="c">
         <h3>${esc(l.name)}, ${fr(l.date)}</h3>
+        ${l.duree ? `<small>Durée de la séance : ${duree(l.duree)}</small>` : ''}
         ${l.ex
           .map(
             (e) => `<p><b>${esc(e.n)}</b><br>${e.s.map((s) => `${esc(s.k)} × ${esc(s.r)}${s.d ? ' (D)' : ''}${s.av !== undefined ? `, repos ${mmss(+s.av)}` : ''}`).join(' · ')}
@@ -817,7 +853,7 @@
             <select class="full" onchange="champMes=this.value;render()">${Object.entries(MESURES)
               .map(([k, t]) => `<option value="${k}" ${k === champMes ? 'selected' : ''}>${t}</option>`)
               .join('')}</select>
-            ${barres(MESURES[champMes], liste.filter((m) => m[champMes]).slice(-12).map((m) => [m.date, m[champMes]]))}
+            ${courbe(MESURES[champMes], liste.filter((m) => m[champMes]).map((m) => [m.date, +m[champMes]]))}
             ${liste
               .reverse()
               .map(
@@ -992,6 +1028,10 @@
                   <label class="g">
                     <small>Séries</small>
                     <input class="full" type="number" min="1" value="${e.sets}" oninput="edit.ex[${i}].sets=+this.value||1">
+                  </label>
+                  <label class="g">
+                    <small>Dégressives</small>
+                    <input class="full" type="number" min="0" max="9" inputmode="numeric" value="${e.drops || 0}" oninput="edit.ex[${i}].drops=Math.min(9,Math.max(0,Math.floor(+this.value)||0))">
                   </label>
                   ${champReps(e, i)}
                 </div>
