@@ -214,6 +214,20 @@
         width: 100%;
         height: auto;
       }
+
+      /* ===== SUIVI : calendrier, barres, mesures ===== */
+      .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; margin-bottom: 6px; }
+      .cal span:not(:empty) { padding: 8px 0; border-radius: 8px; border: 2px solid transparent; }
+      .cal .auj { font-weight: 600; text-decoration: underline; }
+      .cal .fait { background: #1f9d55; color: #fff; }
+      .cal .choisi { border-color: var(--tx); }
+      .mois { text-align: center; text-transform: capitalize; }
+      .barre { display: grid; grid-template-columns: 44px 1fr 64px; gap: 8px; align-items: center; margin: 4px 0; }
+      .barre span { background: var(--bg); border-radius: 4px; height: 12px; }
+      .barre i { display: block; height: 100%; background: var(--ac); border-radius: 4px; }
+      .barre b { text-align: right; font-size: 0.85rem; }
+      .mesures { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 6px 0; }
+      nav button.gear { flex: 0 0 64px; font-size: 1.5rem; padding: 6px 2px; }
     </style>
   </head>
   <body>
@@ -548,6 +562,167 @@
           <button onclick="startT(${path}.rest)">Chrono</button>
           </div>`;
 
+      // ============================================================
+      // SUIVI : Mesures | Progression | Statistiques
+      // ============================================================
+      let vue = 'prog', // 'mes', 'prog' ou 'statsG'
+        mois = 0, // 0 = mois en cours, -1 = mois précédent
+        champMes = 'poids';
+      const MESURES = { poids: 'Poids (kg)', mg: 'Masse grasse (%)', poitrine: 'Poitrine (cm)', taille: 'Tour de taille (cm)', bras: 'Bras (cm)', cuisse: 'Cuisse (cm)' };
+      const iso = (d) => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+      const lundi = (date) => {
+        const d = new Date(date + 'T12:00');
+        d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+        return iso(d);
+      };
+      const volume = (series) => series.reduce((t, s) => t + s.k * s.r, 0);
+      const reps = (series) => series.reduce((t, s) => t + +s.r, 0);
+      const unRM = (series) => Math.max(0, ...series.filter((s) => !s.d).map((s) => s.k * (1 + s.r / 30)));
+      const nb = (v) => (Math.round(v * 10) / 10).toLocaleString('fr-FR');
+      const groupes = () => Object.fromEntries(exos().map((e) => [e.n, e.g]));
+
+      // Graphique en barres : liste de [date, valeur]
+      function barres(titre, points) {
+        const max = Math.max(...points.map((p) => p[1]), 1);
+        return `<div class="c"><h3>${titre}</h3>${
+          points
+            .map(
+              ([d, v]) =>
+                `<div class="barre"><small>${fr(d).slice(0, 5)}</small><span><i style="width:${(v / max) * 100}%"></i></span><b>${nb(v)}</b></div>`,
+            )
+            .join('') || '<p>Pas encore de données.</p>'
+        }</div>`;
+      }
+
+      function calendrier(joursChoisis) {
+        const auj = new Date(),
+          premier = new Date(auj.getFullYear(), auj.getMonth() + mois, 1, 12),
+          nbJours = new Date(premier.getFullYear(), premier.getMonth() + 1, 0).getDate(),
+          faits = new Set(logs.map((l) => l.date));
+        let cases = ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((j) => `<small>${j}</small>`).join('');
+        cases += '<span></span>'.repeat((premier.getDay() + 6) % 7);
+        for (let j = 1; j <= nbJours; j++) {
+          const d = iso(new Date(premier.getFullYear(), premier.getMonth(), j, 12));
+          cases += `<span class="${faits.has(d) ? 'fait' : ''} ${joursChoisis.has(d) ? 'choisi' : ''} ${d === iso(auj) ? 'auj' : ''}">${j}</span>`;
+        }
+        return `<div class="c">
+          <div class="row">
+            <button onclick="mois--;render()" aria-label="Mois précédent">‹</button>
+            <h3 class="g mois">${premier.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })}</h3>
+            <button onclick="mois++;render()" aria-label="Mois suivant" ${mois >= 0 ? 'disabled' : ''}>›</button>
+          </div>
+          <div class="cal">${cases}</div>
+          <small>Vert : entraînement. Contour : sélection ci-dessus travaillée.</small>
+        </div>`;
+      }
+
+      const suivi = {
+        prog() {
+          const g = groupes(),
+            noms = [...new Set(logs.flatMap((l) => l.ex.map((e) => e.n)))].sort(),
+            gr = [...new Set(noms.map((n) => g[n] || 'Autre'))].sort();
+          if (!noms.length) return calendrier(new Set()) + '<p>Termine une séance ou importe ton historique dans Réglages (⚙).</p>';
+          if (![...noms.map((n) => 'e:' + n), ...gr.map((x) => 'g:' + x)].includes(sel)) sel = 'e:' + logs.at(-1).ex[0].n;
+          const estEx = sel.startsWith('e:'),
+            cible = sel.slice(2),
+            option = (v, t) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(t)}</option>`;
+          // Une ligne par séance contenant la sélection
+          const h = logs
+            .map((l) => ({
+              date: l.date,
+              s: l.ex.filter((e) => (estEx ? e.n === cible : (g[e.n] || 'Autre') === cible)).flatMap((e) => e.s),
+            }))
+            .filter((x) => x.s.length);
+          const semaines = {};
+          h.forEach((x) => (semaines[lundi(x.date)] ||= []).push(...x.s));
+          const sem = Object.entries(semaines).slice(-8),
+            der = h.slice(-10);
+          const rm = estEx
+            ? barres('1RM estimé (kg)', der.map((x) => [x.date, unRM(x.s)]))
+            : `<div class="c"><h3>1RM estimé par exercice (dernière séance)</h3>${noms
+                .filter((n) => (g[n] || 'Autre') === cible)
+                .map((n) => `<div class="row"><span class="g">${esc(n)}</span><b>${nb(unRM(past(n).at(-1).s))} kg</b></div>`)
+                .join('')}</div>`;
+          return `<select class="full" onchange="sel=this.value;render()">
+              <optgroup label="Groupes musculaires">${gr.map((x) => option('g:' + x, x)).join('')}</optgroup>
+              <optgroup label="Exercices">${noms.map((n) => option('e:' + n, n)).join('')}</optgroup>
+            </select>
+            ${calendrier(new Set(h.map((x) => x.date)))}
+            ${rm}
+            ${barres('Volume par semaine (kg), semaine du', sem.map(([d, s]) => [d, volume(s)]))}
+            ${barres('Volume par séance (kg)', der.map((x) => [x.date, volume(x.s)]))}
+            ${barres('Séries par semaine', sem.map(([d, s]) => [d, s.length]))}
+            ${barres('Répétitions par semaine', sem.map(([d, s]) => [d, reps(s)]))}`;
+        },
+
+        statsG() {
+          const g = groupes(),
+            debut = new Date();
+          debut.setDate(debut.getDate() - 29);
+          const recents = logs.filter((l) => l.date >= iso(debut)),
+            tout = (ls) => ls.flatMap((l) => l.ex.flatMap((e) => e.s)),
+            parGroupe = {};
+          recents.forEach((l) =>
+            l.ex.forEach((e) => (parGroupe[g[e.n] || 'Autre'] = (parGroupe[g[e.n] || 'Autre'] || 0) + e.s.length)),
+          );
+          const bloc = (titre, ls) =>
+            `<div class="c"><h3>${titre}</h3>${ls.length} séances, ${tout(ls).length} séries, ${nb(reps(tout(ls)))} reps, ${nb(volume(tout(ls)))} kg soulevés</div>`;
+          return (
+            bloc('30 derniers jours', recents) +
+            bloc('Depuis le début', logs) +
+            `<div class="c"><h3>Séries par groupe (30 jours)</h3>${
+              Object.entries(parGroupe)
+                .sort((a, b) => b[1] - a[1])
+                .map(([n, v]) => `<div class="row"><span class="g">${esc(n)}</span><b>${v}</b></div>`)
+                .join('') || '<p>Aucune séance récente.</p>'
+            }</div>`
+          );
+        },
+
+        mes() {
+          const liste = [...(main.mesures || [])].sort((a, b) => a.date.localeCompare(b.date));
+          return `<div class="c"><h3>Nouvelle mesure</h3>
+              <input id="m-date" class="full" type="date" value="${iso(new Date())}">
+              <div class="mesures">${Object.entries(MESURES)
+                .map(([k, t]) => `<label><small>${t}</small><input id="m-${k}" class="full" type="number" step="any" inputmode="decimal"></label>`)
+                .join('')}</div>
+              <button class="p full" onclick="addMesure()">Enregistrer</button>
+            </div>
+            <select class="full" onchange="champMes=this.value;render()">${Object.entries(MESURES)
+              .map(([k, t]) => `<option value="${k}" ${k === champMes ? 'selected' : ''}>${t}</option>`)
+              .join('')}</select>
+            ${barres(MESURES[champMes], liste.filter((m) => m[champMes]).slice(-12).map((m) => [m.date, m[champMes]]))}
+            ${liste
+              .reverse()
+              .map(
+                (m) => `<div class="c row"><span class="g"><b>${fr(m.date)}</b><br><small>${Object.entries(MESURES)
+                  .filter(([k]) => m[k])
+                  .map(([k, t]) => `${t} : ${nb(m[k])}`)
+                  .join(', ')}</small></span><button onclick="delMesure('${esc(m.date)}')" aria-label="Supprimer">✕</button></div>`,
+              )
+              .join('')}`;
+        },
+      };
+
+      function addMesure() {
+        const m = { date: $('#m-date').value };
+        Object.keys(MESURES).forEach((k) => {
+          const v = parseFloat($('#m-' + k).value);
+          if (v > 0) m[k] = v;
+        });
+        if (!m.date || Object.keys(m).length < 2) return alert('Saisis une date et au moins une valeur.');
+        const ancienne = (main.mesures || []).find((x) => x.date === m.date);
+        main.mesures = (main.mesures || []).filter((x) => x.date !== m.date).concat({ ...ancienne, ...m });
+        saveMain();
+        render();
+      }
+      function delMesure(date) {
+        if (!confirm('Supprimer cette mesure ?')) return;
+        main.mesures = main.mesures.filter((x) => x.date !== date);
+        saveMain();
+        render();
+      }
+
       const profileViews = {
         plans() {
           if (edit) {
@@ -603,41 +778,8 @@
           ) + `<button class="p full" onclick="edit={id:uid(),name:'',ex:[]};render()">Nouvelle séance</button>`;
         },
         stats() {
-          const names = [...new Set(logs.flatMap((l) => l.ex.map((e) => e.n)))].sort();
-          if (!names.length)
-            return `<p>Termine une séance ou importe ton historique dans Réglages.</p>`;
-          if (!names.includes(sel)) sel = names[0];
-          const h = past(sel),
-            v = h
-              .map((x) =>
-                Math.max(...x.s.filter((s) => !s.d).map((s) => s.k * (1 + s.r / 30)), 0),
-              )
-              .slice(-20),
-            lo = Math.min(...v),
-            hi = Math.max(...v);
-          const pts = v.map(
-            (y, i) =>
-              `${10 + (i * 300) / Math.max(v.length - 1, 1)},${130 - ((y - lo) / (hi - lo || 1)) * 110}`,
-          );
-          return `<select class="full" onchange="sel=this.value;render()">${names.map((n) => `<option ${n === sel ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
-            <div class="c">
-              <h3>1RM estimé : de ${lo.toFixed(1)} à ${hi.toFixed(1)} kg</h3>
-              <svg viewBox="0 0 320 140">
-                <polyline fill="none" stroke="var(--ac)" stroke-width="3" points="${pts.join(' ')}"/>
-                ${pts.map((p) => `<circle r="3" fill="var(--ac)" cx="${p.split(',')[0]}" cy="${p.split(',')[1]}"/>`).join('')}
-              </svg>
-            </div>
-            ${h
-              .slice()
-              .reverse()
-              .map(
-                (x) =>
-                  `<div class="c">
-                    <b>${fr(x.date)}</b>
-                    <br>${x.s.map((s) => `${s.k} × ${s.r}${s.d ? ' (D)' : ''}`).join(', ')}
-                  </div>`,
-              )
-              .join('')}`;
+          const b = (v, t) => `<button class="${vue === v ? 'on' : ''}" onclick="vue='${v}';render()">${t}</button>`;
+          return `<div class="subnav">${b('mes', 'Mesures')}${b('prog', 'Progression')}${b('statsG', 'Statistiques')}</div>${suivi[vue]()}`;
         },
         setup() {
           return `<p>${cloud ? 'Connecté : ' + esc(user.email) : 'Firebase non configuré : les données restent sur cet appareil.'}</p>
@@ -751,12 +893,14 @@
             </div>`
           );
         },
+        setup() {
+          return `<h1>Réglages</h1>${profileViews.setup()}`;
+        },
         profile() {
           return `<h1>Profil</h1>
             <div class="subnav">
               <button class="${sub === 'plans' ? 'on' : ''}" onclick="go('profile','plans')">Séances</button>
-              <button class="${sub === 'stats' ? 'on' : ''}" onclick="go('profile','stats')">Suivi</button>
-              <button class="${sub === 'setup' ? 'on' : ''}" onclick="go('profile','setup')">Réglages</button>
+              <button class="${sub === 'stats' ? 'on' : ''}" onclick="vue='prog';mois=0;go('profile','stats')">Suivi</button>
             </div>
             ${profileViews[sub]()}`;
         },
@@ -821,6 +965,7 @@
               `<button class="${tab === k ? 'on' : ''}" onclick="go('${k}')">${l}</button>`,
           )
           .join('');
+        $('#nav').innerHTML += `<button class="gear ${tab === 'setup' ? 'on' : ''}" onclick="go('setup')" aria-label="Réglages">⚙</button>`;
       }
 
       // ============================================================
