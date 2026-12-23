@@ -223,6 +223,10 @@
       /* ===== POIGNÉE, REPS VISÉES, REPOS ===== */
       .poignee { touch-action: none; cursor: grab; user-select: none; border: 0; background: none; padding: 9px 4px; font-size: 1.3rem; line-height: 1; color: var(--mut); }
       .cible { outline: 3px dashed var(--ac); }
+      .poignee-seance { flex:0 0 34px; touch-action:none; cursor:grab; user-select:none; border:0; background:transparent; padding:8px 3px; font-size:1.35rem; letter-spacing:-3px; color:var(--mut); }
+      .drag-ligne-haut { border-top:4px solid var(--ac) !important; }
+      .drag-ligne-bas { border-bottom:4px solid var(--ac) !important; }
+      .drag-actif { opacity:.72; box-shadow:0 8px 24px #0003; }
       .repos { align-items: flex-end; flex-wrap: nowrap; }
       .repos input, .repos button { height: 44px; }
       .reps { display: flex; gap: 6px; align-items: center; }
@@ -778,67 +782,44 @@
         render();
       }
 
+      function seriesAssiduite() {
+        const dates=[...new Set(logs.map(l=>l.date))].sort(), set=new Set(dates), auj=iso(new Date());
+        let jours=0;
+        if(dates.length){const hier=iso(new Date(Date.now()-86400000));const depart=set.has(auj)?auj:set.has(hier)?hier:null;if(depart){const d=new Date(depart+'T12:00');while(set.has(iso(d))){jours++;d.setDate(d.getDate()-1);}}}
+        const semaines=new Set(dates.map(lundi));let semaine=0,ref=new Date();ref.setHours(12,0,0,0);let cle=lundi(iso(ref));
+        if(!semaines.has(cle)){ref.setDate(ref.getDate()-7);cle=lundi(iso(ref));}
+        while(semaines.has(cle)){semaine++;ref.setDate(ref.getDate()-7);cle=lundi(iso(ref));}
+        return `<div class="row"><div class="g"><b style="font-size:1.7rem">${jours}</b><br><small>jour${jours===1?'':'s'} d'affilée</small></div><div class="g"><b style="font-size:1.7rem">${semaine}</b><br><small>semaine${semaine===1?'':'s'} d'affilée</small></div></div>`;
+      }
+
       const suivi = {
         prog() {
-          const g = groupes(),
-            noms = [...new Set(logs.flatMap((l) => l.ex.map((e) => e.n)))].sort(),
-            gr = [...new Set(noms.map((n) => g[n] || 'Autre'))].sort();
-          if (!noms.length) return calendrier(new Set()) + '<p>Termine une séance ou importe ton historique dans Réglages (⚙).</p>';
-          if (![...noms.map((n) => 'e:' + n), ...gr.map((x) => 'g:' + x)].includes(sel)) sel = 'e:' + logs.at(-1).ex[0].n;
-          const estEx = sel.startsWith('e:'),
-            cible = sel.slice(2),
-            option = (v, t) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(t)}</option>`;
-          // Une ligne par séance contenant la sélection
-          const h = logs
-            .map((l) => ({
-              date: l.date,
-              s: l.ex.filter((e) => (estEx ? e.n === cible : (g[e.n] || 'Autre') === cible)).flatMap((e) => e.s),
-            }))
-            .filter((x) => x.s.length);
-          const semaines = {};
-          h.forEach((x) => (semaines[lundi(x.date)] ||= []).push(...x.s));
-          const sem = Object.entries(semaines).slice(-8),
-            der = h.slice(-10);
-          const rm = estEx
-            ? barres('1RM estimé (kg)', der.map((x) => [x.date, unRM(x.s)]))
-            : `<div class="c"><h3>1RM estimé par exercice (dernière séance)</h3>${noms
-                .filter((n) => (g[n] || 'Autre') === cible)
-                .map((n) => `<div class="row"><span class="g">${esc(n)}</span><b>${nb(unRM(past(n).at(-1).s))} kg</b></div>`)
-                .join('')}</div>`;
-          return `<select class="full" onchange="sel=this.value;render()">
-              <optgroup label="Groupes musculaires">${gr.map((x) => option('g:' + x, x)).join('')}</optgroup>
-              <optgroup label="Exercices">${noms.map((n) => option('e:' + n, n)).join('')}</optgroup>
-            </select>
-            ${calendrier(new Set(h.map((x) => x.date)))}
-            ${rm}
-            ${barres('Volume par semaine (kg), semaine du', sem.map(([d, s]) => [d, volume(s)]))}
-            ${barres('Volume par séance (kg)', der.map((x) => [x.date, volume(x.s)]))}
-            ${barres('Séries par semaine', sem.map(([d, s]) => [d, s.length]))}
-            ${barres('Répétitions par semaine', sem.map(([d, s]) => [d, reps(s)]))}`;
+          return `<div class="c"><h3>Régularité</h3>${seriesAssiduite()}</div>
+            ${calendrier(new Set())}
+            ${logs.length ? '' : '<p>Termine une séance ou importe ton historique dans Réglages (⚙).</p>'}`;
         },
 
         statsG() {
-          const g = groupes(),
-            debut = new Date();
-          debut.setDate(debut.getDate() - 29);
-          const recents = logs.filter((l) => l.date >= iso(debut)),
-            tout = (ls) => ls.flatMap((l) => l.ex.flatMap((e) => e.s)),
-            parGroupe = {};
-          recents.forEach((l) =>
-            l.ex.forEach((e) => (parGroupe[g[e.n] || 'Autre'] = (parGroupe[g[e.n] || 'Autre'] || 0) + e.s.length)),
-          );
-          const bloc = (titre, ls) =>
-            `<div class="c"><h3>${titre}</h3>${ls.length} séances, ${tout(ls).length} séries, ${nb(reps(tout(ls)))} reps, ${nb(volume(tout(ls)))} kg soulevés</div>`;
-          return (
-            bloc('30 derniers jours', recents) +
-            bloc('Depuis le début', logs) +
-            `<div class="c"><h3>Séries par groupe (30 jours)</h3>${
-              Object.entries(parGroupe)
-                .sort((a, b) => b[1] - a[1])
-                .map(([n, v]) => `<div class="row"><span class="g">${esc(n)}</span><b>${v}</b></div>`)
-                .join('') || '<p>Aucune séance récente.</p>'
-            }</div>`
-          );
+          const g=groupes(), debut=new Date();debut.setDate(debut.getDate()-29);
+          const recents=logs.filter(l=>l.date>=iso(debut)),tout=ls=>ls.flatMap(l=>l.ex.flatMap(e=>e.s)),parGroupe={};
+          recents.forEach(l=>l.ex.forEach(e=>parGroupe[g[e.n]||'Autre']=(parGroupe[g[e.n]||'Autre']||0)+e.s.length));
+          const bloc=(titre,ls)=>`<div class="c"><h3>${titre}</h3>${ls.length} séances, ${tout(ls).length} séries, ${nb(reps(tout(ls)))} reps, ${nb(volume(tout(ls)))} kg soulevés</div>`;
+          const noms=[...new Set(logs.flatMap(l=>l.ex.map(e=>e.n)))].sort(),gr=[...new Set(noms.map(n=>g[n]||'Autre'))].sort();
+          if(noms.length&&![...noms.map(n=>'e:'+n),...gr.map(x=>'g:'+x)].includes(sel))sel='e:'+noms.at(-1);
+          const estEx=sel.startsWith('e:'),cible=sel.slice(2);
+          const h=logs.map(l=>({date:l.date,s:l.ex.filter(e=>estEx?e.n===cible:(g[e.n]||'Autre')===cible).flatMap(e=>e.s)})).filter(x=>x.s.length);
+          const semaines={};h.forEach(x=>(semaines[lundi(x.date)]||=[]).push(...x.s));
+          const sem=Object.entries(semaines).slice(-8),der=h.slice(-10);
+          const option=(v,t)=>`<option value="${esc(v)}" ${v===sel?'selected':''}>${esc(t)}</option>`;
+          const rm=estEx?barres('1RM estimé (kg)',der.map(x=>[x.date,unRM(x.s)])):`<div class="c"><h3>1RM estimé par exercice (dernière séance)</h3>${noms.filter(n=>(g[n]||'Autre')===cible).map(n=>`<div class="row"><span class="g">${esc(n)}</span><b>${nb(unRM(past(n).at(-1)?.s||[]))} kg</b></div>`).join('')}</div>`;
+          return `<div class="c"><h3>Progression par exercice ou groupe musculaire</h3>
+            <select class="full" onchange="sel=this.value;render()"><optgroup label="Groupes musculaires">${gr.map(x=>option('g:'+x,x)).join('')}</optgroup><optgroup label="Exercices">${noms.map(n=>option('e:'+n,n)).join('')}</optgroup></select></div>
+            ${rm}${barres('Volume par semaine (kg), semaine du',sem.map(([d,x])=>[d,volume(x)]))}
+            ${barres('Volume par séance (kg)',der.map(x=>[x.date,volume(x.s)]))}
+            ${barres('Séries par semaine',sem.map(([d,x])=>[d,x.length]))}
+            ${barres('Répétitions par semaine',sem.map(([d,x])=>[d,reps(x)]))}
+            ${bloc('30 derniers jours',recents)}${bloc('Depuis le début',logs)}
+            <div class="c"><h3>Séries par groupe (30 jours)</h3>${Object.entries(parGroupe).sort((a,b)=>b[1]-a[1]).map(([n,v])=>`<div class="row"><span class="g">${esc(n)}</span><b>${v}</b></div>`).join('')||'<p>Aucune séance récente.</p>'}</div>`;
         },
 
         mes() {
@@ -913,32 +894,51 @@
         </div>
       </div>`;
 
-      // ---- Déplacer un exercice en glissant la poignée ----
+      // ---- Déplacement des exercices dans une séance ----
       function glisser(ev, depart) {
         ev.preventDefault();
-        let arrivee = depart;
-        const bouge = (m) => {
-          const bloc = document.elementFromPoint(m.clientX, m.clientY)?.closest('[data-i]');
-          document.querySelectorAll('.cible').forEach((x) => x.classList.remove('cible'));
-          if (bloc) {
-            arrivee = +bloc.dataset.i;
-            bloc.classList.add('cible');
-          }
-          // Fait défiler la page près des bords
-          if (m.clientY < 80) scrollBy(0, -12);
-          else if (m.clientY > innerHeight - 120) scrollBy(0, 12);
+        const liste=$('#app');
+        let cible=depart, avant=false;
+        const cartes=()=>[...liste.querySelectorAll('[data-i]')];
+        const original=edit.ex.slice();
+        const source=cartes().find(x=>+x.dataset.i===depart);
+        if(!source)return;
+        source.classList.add('drag-actif');
+        const bouge=m=>{
+          const el=document.elementFromPoint(m.clientX,m.clientY)?.closest('[data-i]');
+          cartes().forEach(x=>x.classList.remove('drag-ligne-haut','drag-ligne-bas'));
+          if(el&&el!==source){cible=+el.dataset.i;const r=el.getBoundingClientRect();avant=m.clientY<r.top+r.height/2;el.classList.add(avant?'drag-ligne-haut':'drag-ligne-bas');if(avant)el.before(source);else el.after(source);}
+          if(m.clientY<80)scrollBy(0,-12);else if(m.clientY>innerHeight-120)scrollBy(0,12);
         };
-        const fin = (f) => {
-          removeEventListener('pointermove', bouge);
-          removeEventListener('pointerup', fin);
-          removeEventListener('pointercancel', fin);
-          if (f.type === 'pointerup' && arrivee !== depart) edit.ex.splice(arrivee, 0, ...edit.ex.splice(depart, 1));
-          nouveau = -1;
+        const fin=f=>{
+          removeEventListener('pointermove',bouge);removeEventListener('pointerup',fin);removeEventListener('pointercancel',fin);
+          cartes().forEach(x=>x.classList.remove('drag-actif','drag-ligne-haut','drag-ligne-bas'));
+          if(f.type==='pointerup'&&cible!==depart)edit.ex=cartes().map(x=>original[+x.dataset.i]);
+          nouveau=-1;render();
+        };
+        addEventListener('pointermove',bouge);addEventListener('pointerup',fin);addEventListener('pointercancel',fin);
+      }
+      // ---- Déplacement des séances préparées ----
+      function glisserPlan(ev, depart) {
+        ev.preventDefault();
+        const cont=ev.target.closest('[data-plan-list]');if(!cont)return;
+        let cible=depart,avant=false;
+        const original=main.plans.slice();
+        const cartes=()=>[...cont.querySelectorAll('[data-plan-i]')];
+        const source=cartes().find(x=>+x.dataset.planI===depart);
+        const bouge=m=>{
+          const el=document.elementFromPoint(m.clientX,m.clientY)?.closest('[data-plan-i]');
+          cartes().forEach(x=>x.classList.remove('drag-ligne-haut','drag-ligne-bas'));
+          if(el&&el!==source){cible=+el.dataset.planI;const r=el.getBoundingClientRect();avant=m.clientY<r.top+r.height/2;el.classList.add(avant?'drag-ligne-haut':'drag-ligne-bas');if(avant)el.before(source);else el.after(source);}
+          if(m.clientY<80)scrollBy(0,-12);else if(m.clientY>innerHeight-120)scrollBy(0,12);
+        };
+        const fin=f=>{
+          removeEventListener('pointermove',bouge);removeEventListener('pointerup',fin);removeEventListener('pointercancel',fin);
+          cartes().forEach(x=>x.classList.remove('drag-ligne-haut','drag-ligne-bas'));
+          if(f.type==='pointerup'&&cible!==depart){main.plans=cartes().map(x=>original[+x.dataset.planI]);saveMain();}
           render();
         };
-        addEventListener('pointermove', bouge);
-        addEventListener('pointerup', fin);
-        addEventListener('pointercancel', fin);
+        addEventListener('pointermove',bouge);addEventListener('pointerup',fin);addEventListener('pointercancel',fin);
       }
 
       // ---- Bouton + : créer un exercice depuis la séance ----
@@ -1050,10 +1050,10 @@
               </div>`;
           }
           return (
-            main.plans
+            `<div data-plan-list>` + main.plans
               .map(
-                (p, i) => `<div class="c">
-                <h2>${esc(p.name)}</h2>
+                (p, i) => `<div class="c" data-plan-i="${i}">
+                <div class="row" style="flex-wrap:nowrap"><button class="poignee-seance" onpointerdown="glisserPlan(event,${i})" aria-label="Déplacer la séance">⠿</button><h2 class="g">${esc(p.name)}</h2></div>
                 <small>${p.ex.map((e) => esc(e.n)).join(', ')}</small>
                 <div class="row">
                   <button class="p g" onclick="start(${i})">Commencer</button>
@@ -1062,8 +1062,8 @@
                 </div>
               </div>`,
               )
-              .join('') ||
-            `<p>Prépare ta première séance ici pour la lancer depuis l’onglet Séance.</p>`
+              .join('') + `</div>` +
+            (main.plans.length ? '' : `<p>Prépare ta première séance ici pour la lancer depuis l’onglet Séance.</p>`)
           ) + `<button class="p full" onclick="edit={id:uid(),name:'',ex:[]};render()">Nouvelle séance</button>`;
         },
         stats() {
@@ -1116,17 +1116,17 @@
           if (!active) {
             return `<h1>Séance</h1>` +
               (main.plans.length
-                ? main.plans
+                ? `<div data-plan-list>` + main.plans
                     .map(
-                      (p, i) => `<div class="c">
-                      <h2>${esc(p.name)}</h2>
+                      (p, i) => `<div class="c" data-plan-i="${i}">
+                      <div class="row" style="flex-wrap:nowrap"><button class="poignee-seance" onpointerdown="glisserPlan(event,${i})" aria-label="Déplacer la séance">⠿</button><h2 class="g">${esc(p.name)}</h2></div>
                       <small>${p.ex.map((e) => esc(e.n)).join(', ')}</small>
                       <div class="row">
                         <button class="p full" onclick="start(${i})">Démarrer cette séance</button>
                       </div>
                     </div>`,
                     )
-                    .join('')
+                    .join('') + `</div>`
                 : `<p>Aucune séance créée pour le moment.</p>`) +
               `<button class="full" onclick="go('profile','plans');edit={id:uid(),name:'',ex:[]};render()">Créer une séance</button>`;
           }
