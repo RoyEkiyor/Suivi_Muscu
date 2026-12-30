@@ -1,4 +1,12 @@
 <!doctype html>
+<!--
+  CARNET DE MUSCU : SOMMAIRE (rechercher le titre pour aller à la partie)
+  1. STYLES : blocs « ===== » dans <style>
+  2. PAGE : contenu, chronomètre, menu
+  3. SCRIPT : configuration Firebase, base des exercices, outils, sauvegarde,
+     séance du jour, chronomètre, écrans, suivi, actions, connexion, démarrage
+  Ajouts : « Évolution » (courbes), « Remplaçants choisis à la main », emojis dans seriesAssiduite()
+-->
 <html lang="fr">
   <head>
     <meta charset="utf-8" />
@@ -681,14 +689,14 @@
       };
 
       // Courbe : temps en abscisse (écarts réels entre les dates), valeur en ordonnée
-      function courbe(titre, points) {
+      function courbe(titre, points, unite = '') {
         if (!points.length) return `<div class="c"><h3>${titre}</h3><p>Pas encore de données.</p></div>`;
         const t = points.map((p) => Date.parse(p[0])),
           v = points.map((p) => p[1]),
           marge = Math.max((Math.max(...v) - Math.min(...v)) * 0.1, 1),
           bas = Math.min(...v) - marge,
           haut = Math.max(...v) + marge,
-          x = (i) => (t.length > 1 ? 44 + ((t[i] - t[0]) / (t.at(-1) - t[0])) * 262 : 175),
+          x = (i) => (t.at(-1) > t[0] ? 44 + ((t[i] - t[0]) / (t.at(-1) - t[0])) * 262 : 175),
           y = (val) => 150 - ((val - bas) / (haut - bas)) * 135;
         const grille = [bas, (bas + haut) / 2, haut]
           .map((g) => `<line x1="44" x2="306" y1="${y(g)}" y2="${y(g)}" stroke="var(--line)"/><text x="38" y="${y(g) + 4}" text-anchor="end">${nb(g)}</text>`)
@@ -705,7 +713,31 @@
             <polyline fill="none" stroke="var(--ac)" stroke-width="2.5" points="${v.map((val, i) => `${x(i)},${y(val)}`).join(' ')}"/>
             ${v.map((val, i) => `<circle cx="${x(i)}" cy="${y(val)}" r="3.5" fill="var(--ac)"><title>${fr(points[i][0])} : ${nb(val)}</title></circle>`).join('')}
           </svg>
-          <small>Dernière valeur : ${nb(v.at(-1))}</small></div>`;
+          <small>Dernière valeur : ${unite === ' %' && v.at(-1) > 0 ? '+' : ''}${nb(v.at(-1))}${unite}</small></div>`;
+      }
+
+      // ---- Évolution : % moyen du meilleur 1RM de chaque exercice, semaine vs semaine précédente ----
+      function evolution(filtre) {
+        const sem = {};
+        logs.forEach((l) =>
+          l.ex.forEach((e) => {
+            const v = unRM(e.s);
+            if (!filtre(e.n) || !(v > 0)) return;
+            const s = (sem[lundi(l.date)] ||= {});
+            s[e.n] = Math.max(s[e.n] || 0, v);
+          }),
+        );
+        return Object.keys(sem)
+          .sort()
+          .flatMap((k) => {
+            const d = new Date(k + 'T12:00');
+            d.setDate(d.getDate() - 7);
+            const avant = sem[iso(d)] || {};
+            const pc = Object.keys(sem[k])
+              .filter((n) => avant[n])
+              .map((n) => (sem[k][n] / avant[n] - 1) * 100);
+            return pc.length ? [[k, pc.reduce((a, b) => a + b, 0) / pc.length]] : [];
+          });
       }
 
       function calendrier(joursChoisis) {
@@ -822,7 +854,9 @@
         const semaines=new Set(dates.map(lundi));let semaine=0,ref=new Date();ref.setHours(12,0,0,0);let cle=lundi(iso(ref));
         if(!semaines.has(cle)){ref.setDate(ref.getDate()-7);cle=lundi(iso(ref));}
         while(semaines.has(cle)){semaine++;ref.setDate(ref.getDate()-7);cle=lundi(iso(ref));}
-        return `<div class="row"><div class="g"><b style="font-size:1.7rem">${jours}</b><br><small>jour${jours===1?'':'s'} d'affilée</small></div><div class="g"><b style="font-size:1.7rem">${semaine}</b><br><small>semaine${semaine===1?'':'s'} d'affilée</small></div></div>`;
+        const emoji=(n,paliers)=>paliers.find(([seuil])=>n>=seuil)?.[1]||'';
+        const ej=emoji(jours,[[7,'🚀'],[3,'🔥']]), es=emoji(semaine,[[12,'🏆'],[4,'💪']]);
+        return `<div class="row"><div class="g"><b style="font-size:1.7rem">${jours} ${ej}</b><br><small>jour${jours===1?'':'s'} d'affilée</small></div><div class="g"><b style="font-size:1.7rem">${semaine} ${es}</b><br><small>semaine${semaine===1?'':'s'} d'affilée</small></div></div>`;
       }
 
       const suivi = {
@@ -845,9 +879,14 @@
           const sem=Object.entries(semaines).slice(-8),der=h.slice(-10);
           const option=(v,t)=>`<option value="${esc(v)}" ${v===sel?'selected':''}>${esc(t)}</option>`;
           const rm=estEx?barres('1RM estimé (kg)',der.map(x=>[x.date,unRM(x.s)])):`<div class="c"><h3>1RM estimé par exercice (dernière séance)</h3>${noms.filter(n=>(g[n]||'Autre')===cible).map(n=>`<div class="row"><span class="g">${esc(n)}</span><b>${nb(unRM(past(n).at(-1)?.s||[]))} kg</b></div>`).join('')}</div>`;
-          return `<div class="c"><h3>Progression par exercice ou groupe musculaire</h3>
+          const evol = estEx
+            ? courbe('Évolution du 1RM estimé (kg)', h.map(x=>[x.date,unRM(x.s)]).filter(p=>p[1]>0), ' kg')
+            : courbe('Évolution du groupe (% par semaine)', evolution(n=>(g[n]||'Autre')===cible), ' %');
+          return `${courbe('Évolution générale (% par semaine)', evolution(()=>true), ' %')}
+            <p><small>Moyenne des exercices faits deux semaines de suite (1RM estimé, hors dégressives). La semaine en cours est provisoire.</small></p>
+            <div class="c"><h3>Progression par exercice ou groupe musculaire</h3>
             <select class="full" onchange="sel=this.value;render()"><optgroup label="Groupes musculaires">${gr.map(x=>option('g:'+x,x)).join('')}</optgroup><optgroup label="Exercices">${noms.map(n=>option('e:'+n,n)).join('')}</optgroup></select></div>
-            ${rm}${barres('Volume par semaine (kg), semaine du',sem.map(([d,x])=>[d,volume(x)]))}
+            ${evol}${rm}${barres('Volume par semaine (kg), semaine du',sem.map(([d,x])=>[d,volume(x)]))}
             ${barres('Volume par séance (kg)',der.map(x=>[x.date,volume(x.s)]))}
             ${barres('Séries par semaine',sem.map(([d,x])=>[d,x.length]))}
             ${barres('Répétitions par semaine',sem.map(([d,x])=>[d,reps(x)]))}
@@ -974,6 +1013,26 @@
         addEventListener('pointermove',bouge);addEventListener('pointerup',fin);addEventListener('pointercancel',fin);
       }
 
+      // ---- Remplaçants choisis à la main (enregistrés dans main.rempl) ----
+      const remplacants = (n) => main.rempl?.[n] || [];
+      function definirRempl(n, liste) {
+        main.rempl = { ...main.rempl, [n]: [...new Set(liste)].filter((x) => x !== n) };
+        saveMain();
+      }
+      const blocRempl = (n) => `<div>
+        <small>Exercices de remplacement</small>
+        <div class="row">${remplacants(n)
+          .map((r) => `<button data-n="${esc(n)}" data-r="${esc(r)}" onclick="definirRempl(this.dataset.n,remplacants(this.dataset.n).filter(x=>x!==this.dataset.r));render()" aria-label="Retirer ${esc(r)}">${esc(r)} ✕</button>`)
+          .join('')}</div>
+        <select class="full" data-n="${esc(n)}" onchange="definirRempl(this.dataset.n,[...remplacants(this.dataset.n),this.value]);render()">
+          <option value="">Ajouter un remplaçant…</option>${opts()}
+        </select>
+      </div>`;
+      // Liste à choix multiple des formulaires de création
+      const choixRempl = (id) => `<label><small>Remplaçants (facultatif, plusieurs choix possibles)</small>
+        <select id="${id}" class="full" multiple size="5">${opts()}</select></label>`;
+      const choisis = (id) => [...$('#' + id).selectedOptions].map((o) => o.value);
+
       // ---- Bouton + : créer un exercice depuis la séance ----
       let nouveau = -1;
       const formNouveau = (i) => `<div class="c" style="background:var(--bg)">
@@ -982,13 +1041,16 @@
           <select id="ng" class="g">${Object.keys(BASE).map((g) => `<option>${g}</option>`).join('')}</select>
           <select id="nt"><option>Polyarticulaire</option><option>Isolation</option></select>
         </div>
+        ${choixRempl('nr')}
         <button class="p full" onclick="ajouterIci(${i})">Créer et choisir</button>
       </div>`;
       async function ajouterIci(i) {
-        const cible = edit.ex[i];
+        const cible = edit.ex[i],
+          liste = choisis('nr');
         const e = await creer($('#nn').value, $('#ng').value, $('#nt').value);
         if (!e) return;
         cible.n = e.n;
+        if (liste.length) definirRempl(e.n, liste);
         nouveau = -1;
         render();
       }
@@ -997,9 +1059,13 @@
       const sansAccent = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
       const choix = (x, i) =>
         `<button class="choix" data-n="${esc(x.n)}" onclick="replace(${i},this.dataset.n)"><span>${esc(x.n)}<small>${esc(x.g)}, ${x.t.toLowerCase()}</small></span><em>⇄</em></button>`;
+      const proposes = (n) =>
+        remplacants(n).length
+          ? remplacants(n).filter((r) => !active.ex.some((x) => x.n === r)).map(info)
+          : similar(n).slice(0, 3);
       const panneau = (e, i) => `<div class="swap">
-        <small>Conseillés à la place</small>
-        ${similar(e.n).slice(0, 3).map((x) => choix(x, i)).join('') || '<p>Aucun exercice similaire.</p>'}
+        <small>${remplacants(e.n).length ? 'Tes remplaçants' : 'Conseillés à la place'}</small>
+        ${proposes(e.n).map((x) => choix(x, i)).join('') || '<p>Aucun exercice disponible.</p>'}
         <input type="search" placeholder="🔍 Chercher un autre exercice" aria-label="Chercher un exercice" oninput="chercher(this,${i})">
         <div></div>
       </div>`;
@@ -1052,7 +1118,7 @@
                   (e, i) => `<div class="c" data-i="${i}">
                 <div class="row" style="flex-wrap:nowrap">
                   <button class="poignee" onpointerdown="glisser(event,${i})" aria-label="Déplacer l’exercice">⠿</button>
-                  <select class="g" onchange="edit.ex[${i}].n=this.value">${opts(e.n)}</select>
+                  <select class="g" onchange="edit.ex[${i}].n=this.value;render()">${opts(e.n)}</select>
                   <button onclick="nouveau=nouveau===${i}?-1:${i};render()" aria-label="Créer un exercice">+</button>
                   <button onclick="edit.ex.splice(${i},1);nouveau=-1;render()" aria-label="Retirer">✕</button>
                 </div>
@@ -1069,6 +1135,7 @@
                   ${champReps(e, i)}
                 </div>
                 ${fields(e, `edit.ex[${i}]`)}
+                ${blocRempl(e.n)}
                 <label>
                   <small>Notes (réglage machine, ressenti, etc.)</small>
                   <textarea class="full" placeholder="Ex. siège niveau 3, descente contrôlée…" oninput="edit.ex[${i}].notes=this.value">${esc(e.notes || '')}</textarea>
@@ -1089,8 +1156,7 @@
                 <div class="row" style="flex-wrap:nowrap"><button class="poignee-seance" onpointerdown="glisserPlan(event,${i})" aria-label="Déplacer la séance">⠿</button><h2 class="g">${esc(p.name)}</h2></div>
                 <small>${p.ex.map((e) => esc(e.n)).join(', ')}</small>
                 <div class="row">
-                  <button class="p g" onclick="start(${i})">Commencer</button>
-                  <button onclick="edit=structuredClone(main.plans[${i}]);render()">Modifier</button>
+                  <button class="p g" onclick="edit=structuredClone(main.plans[${i}]);render()">Modifier</button>
                   <button onclick="if(confirm('Supprimer cette séance ?')){main.plans.splice(${i},1);saveMain();render()}">Supprimer</button>
                 </div>
               </div>`,
@@ -1121,6 +1187,7 @@
                   <option>Isolation</option>
                 </select>
               </div>
+              ${choixRempl('xr')}
               <button class="p full" onclick="addEx()">Ajouter</button>
             </div>
             <div class="c">
@@ -1272,9 +1339,12 @@
         }
       }
       async function addEx() {
-        if (!(await creer($('#xn').value, $('#xg').value, $('#xt').value))) return;
-        $('#xn').value = '';
+        const liste = choisis('xr');
+        const e = await creer($('#xn').value, $('#xg').value, $('#xt').value);
+        if (!e) return;
+        if (liste.length) definirRempl(e.n, liste);
         alert('Exercice ajouté.');
+        render();
       }
       async function imp(f) {
         try {
