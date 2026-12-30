@@ -138,13 +138,16 @@
       /* ===== LIGNES DE SÉRIES ===== */
       .set {
         display: grid;
-        grid-template-columns: 34px 1fr 64px 64px 86px 46px;
+        grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr) 86px 46px;
         gap: 4px;
         align-items: center;
         margin: 4px 0;
         padding: 3px;
         border-radius: 8px;
       }
+      .set > small { text-align: center; }
+      .titre-exo { border: 0; background: none; padding: 0; text-align: left; font: inherit; }
+      #maj { background: var(--card); color: var(--tx); border: 1px solid var(--line); border-radius: 12px; max-width: 320px; text-align: center; }
       .set.edit {
         grid-template-columns: 34px 1fr 72px 72px 46px;
       }
@@ -376,7 +379,7 @@
       }
       async function publier(e) {
         await db.collection('exercices').doc(idExo(e.n)).set({ n: e.n, g: e.g, t: e.t, par: user.uid });
-        partages = partages.filter((x) => x.n !== e.n).concat({ n: e.n, g: e.g, t: e.t });
+        partages = partages.filter((x) => x.n !== e.n).concat({ n: e.n, g: e.g, t: e.t, par: user.uid });
       }
       async function partagerMiens() {
         const reste = main.custom.filter((c) => !partages.some((p) => p.n === c.n));
@@ -389,7 +392,9 @@
         }
       }
 
-      const exos = () =>
+      // « tous » garde les exercices supprimés, pour que l'historique conserve leur groupe
+      const exos = () => tous().filter((e) => !main.masques?.[e.n]);
+      const tous = () =>
         Object.entries(BASE)
           .flatMap(([g, v]) =>
             v.split('|').flatMap((l, i) =>
@@ -399,20 +404,23 @@
                 .map((n) => ({ n, g, t: i ? 'Isolation' : 'Polyarticulaire' })),
             ),
           )
-          .concat(partages, main.custom)
+          .concat(partages, main.custom, Object.values(main.masques || {}))
           .filter((e, i, t) => t.findIndex((x) => x.n === e.n) === i);
       const info = (n) =>
-        exos().find((e) => e.n === n) || { n, g: 'Autre', t: 'Isolation' };
-      const opts = (v) =>
-        [...new Set(exos().map((e) => e.g))]
+        tous().find((e) => e.n === n) || { n, g: 'Autre', t: 'Isolation' };
+      const opts = (v) => {
+        const liste = exos();
+        if (v && !liste.some((e) => e.n === v)) liste.push(info(v));
+        return [...new Set(liste.map((e) => e.g))]
           .map(
             (g) =>
-              `<optgroup label="${esc(g)}">${exos()
+              `<optgroup label="${esc(g)}">${liste
                 .filter((e) => e.g === g)
                 .map((e) => `<option ${e.n === v ? 'selected' : ''}>${esc(e.n)}</option>`)
                 .join('')}</optgroup>`,
           )
           .join('');
+      };
       const ref = () => db.collection('users').doc(user.uid);
       const fail = (e) => alert('Sauvegarde Firebase impossible : ' + e.message);
       function saveMain() {
@@ -474,6 +482,7 @@
         if (s) sub = s;
         edit = null;
         swap = -1;
+        histo = -1;
         ajoutExo = false;
         nouveau = -1;
         render();
@@ -668,7 +677,7 @@
       const reps = (series) => series.reduce((t, s) => t + +s.r, 0);
       const unRM = (series) => Math.max(0, ...series.filter((s) => !s.d).map((s) => s.k * (1 + s.r / 30)));
       const nb = (v) => (Math.round(v * 10) / 10).toLocaleString('fr-FR');
-      const groupes = () => Object.fromEntries(exos().map((e) => [e.n, e.g]));
+      const groupes = () => Object.fromEntries(tous().map((e) => [e.n, e.g]));
 
       // Graphique en barres : liste de [date, valeur]
       function barres(titre, points) {
@@ -1013,8 +1022,17 @@
         addEventListener('pointermove',bouge);addEventListener('pointerup',fin);addEventListener('pointercancel',fin);
       }
 
+      // ---- Historique d'un exercice (clic sur son nom pendant la séance) ----
+      let histo = -1;
+      function historique(n) {
+        const h = past(n),
+          der = h.at(-1);
+        return `${courbe('Charge max par séance (kg)', h.map((x) => [x.date, Math.max(...x.s.map((s) => +s.k))]), ' kg')}
+          ${der ? `<small>Dernière fois : ${der.s.map((s) => `${esc(s.k)} × ${esc(s.r)}`).join(', ')}</small>` : ''}`;
+      }
+
       // ---- Remplaçants choisis à la main (enregistrés dans main.rempl) ----
-      const remplacants = (n) => main.rempl?.[n] || [];
+      const remplacants = (n) => (main.rempl?.[n] || []).filter((x) => !main.masques?.[x]);
       function definirRempl(n, liste) {
         main.rempl = { ...main.rempl, [n]: [...new Set(liste)].filter((x) => x !== n) };
         saveMain();
@@ -1032,6 +1050,42 @@
       const choixRempl = (id) => `<label><small>Remplaçants (facultatif, plusieurs choix possibles)</small>
         <select id="${id}" class="full" multiple size="5">${opts()}</select></label>`;
       const choisis = (id) => [...$('#' + id).selectedOptions].map((o) => o.value);
+
+      // ---- Supprimer / restaurer un exercice (Réglages) ----
+      async function supprimerExo() {
+        const n = $('#xs').value;
+        if (!n) return;
+        // Un exercice que tu as créé et partagé est effacé pour tout le monde
+        const mien = cloud && partages.some((p) => p.n === n && p.par === user.uid);
+        if (!confirm(`Supprimer « ${n} » ${mien ? 'de la base commune, pour tous les utilisateurs' : 'de ta liste'} ?`)) return;
+        const { g, t } = info(n);
+        try {
+          if (mien) {
+            await db.collection('exercices').doc(idExo(n)).delete();
+            partages = partages.filter((p) => p.n !== n);
+          }
+        } catch (e) {
+          return alert('Suppression impossible : ' + e.message);
+        }
+        main.custom = main.custom.filter((c) => c.n !== n);
+        main.masques = { ...main.masques, [n]: { n, g, t, ...(mien && { def: true }) } };
+        saveMain();
+        render();
+      }
+      function restaurerExo(n) {
+        delete main.masques[n];
+        saveMain();
+        render();
+      }
+      const blocSupprimer = () => `<div class="c">
+        <h2>Supprimer un exercice</h2>
+        <select id="xs" class="full"><option value="">Choisir…</option>${opts()}</select>
+        <div class="row"><button class="full" onclick="supprimerExo()">Supprimer</button></div>
+        ${Object.values(main.masques || {})
+          .filter((e) => !e.def)
+          .map((e) => `<div class="row"><span class="g">${esc(e.n)}</span><button data-n="${esc(e.n)}" onclick="restaurerExo(this.dataset.n)">Restaurer</button></div>`)
+          .join('')}
+      </div>`;
 
       // ---- Bouton + : créer un exercice depuis la séance ----
       let nouveau = -1;
@@ -1096,7 +1150,7 @@
         });
       }
       const listeRepos = () => {
-        const g = Object.fromEntries(exos().map((e) => [e.n, e.g]));
+        const g = Object.fromEntries(tous().map((e) => [e.n, e.g]));
         return logs.flatMap((l) =>
           l.ex.flatMap((e) =>
             e.s.flatMap((s, j) =>
@@ -1190,6 +1244,7 @@
               ${choixRempl('xr')}
               <button class="p full" onclick="addEx()">Ajouter</button>
             </div>
+            ${blocSupprimer()}
             <div class="c">
               <h2>Exporter mes données</h2>
               <button class="p full" onclick="expCSV()">Historique (tableur, .csv)</button>
@@ -1238,16 +1293,16 @@
                   h = past(e.n).at(-1);
                 return `<div class="c">
                   <div class="row">
-                    <h2 class="g">${esc(e.n)}</h2>
+                    <h2 class="g"><button class="titre-exo" onclick="histo=histo===${i}?-1:${i};render()" aria-expanded="${histo === i}">${esc(e.n)} 📈</button></h2>
                     <button onclick="swap=swap===${i}?-1:${i};render()">Remplacer</button>
                   </div>
                   <small>${esc(a.g)}, ${a.t.toLowerCase()}. Objectif : ${esc(e.reps)} reps${h ? `. Dernière fois le ${fr(h.date)}` : ''}</small>
                   ${e.notes ? `<small class="note">${esc(e.notes)}</small>` : ''}
+                  ${histo === i ? historique(e.n) : ''}
                   ${swap === i ? panneau(e, i) : ''}
                   ${fields(e, `active.ex[${i}]`)}
                   <div class="set">
                     <small>Série</small>
-                    <small>Précédent</small>
                     <small>kg</small>
                     <small>Reps</small>
                     <small>Échec</small>
@@ -1258,7 +1313,6 @@
                       const q = h?.s[j];
                       return `<div class="set ${s.ok ? 'done' : ''}">
                         <button onclick="active.ex[${i}].s[${j}].d^=1;keep();render()" title="Dégressive">${s.d ? 'D' : j + 1}</button>
-                        <span class="m">${q ? q.k + ' × ' + q.r : '—'}</span>
                         <input type="number" step="any" inputmode="decimal" placeholder="${q ? q.k : ''}" value="${s.k}" oninput="active.ex[${i}].s[${j}].k=this.value;keep()">
                         <input type="number" step="any" inputmode="decimal" placeholder="${q ? q.r : ''}" value="${s.r}" oninput="active.ex[${i}].s[${j}].r=this.value;keep()">
                         <select aria-label="Échec musculaire" onchange="active.ex[${i}].s[${j}].e=this.value;keep()">
@@ -1327,6 +1381,10 @@
           return null;
         }
         try {
+          if (main.masques?.[n]) {
+            delete main.masques[n];
+            saveMain();
+          }
           if (cloud) await publier(e);
           else {
             main.custom.push(e);
@@ -1403,6 +1461,30 @@
           .join('');
         $('#nav').innerHTML += `<button class="gear ${tab === 'setup' ? 'on' : ''}" onclick="go('setup')" aria-label="Réglages">⚙</button>`;
       }
+
+      // ============================================================
+      // NOUVELLE VERSION : compare la date du fichier en ligne à celle de la page ouverte
+      // ============================================================
+      async function verifierVersion() {
+        if ($('#maj')) return;
+        try {
+          const r = await fetch(location.pathname + '?t=' + Date.now(), { method: 'HEAD', cache: 'no-store' });
+          const enLigne = Date.parse(r.headers.get('last-modified'));
+          if (!r.ok || !(enLigne > Date.parse(document.lastModified) + 1000) || $('#maj')) return;
+          const d = document.createElement('dialog');
+          d.id = 'maj';
+          d.innerHTML = `<h2>Nouvelle version disponible</h2><p>Recharge la page pour l’utiliser.</p>
+            <button class="p">Recharger</button> <button>Plus tard</button>`;
+          const [oui, non] = d.querySelectorAll('button');
+          oui.onclick = () => location.replace(location.pathname + '?v=' + enLigne);
+          non.onclick = () => d.close();
+          document.body.append(d);
+          d.showModal();
+        } catch {}
+      }
+      verifierVersion();
+      document.addEventListener('visibilitychange', () => document.hidden || verifierVersion());
+      setInterval(verifierVersion, 600000);
 
       // ============================================================
       // CONNEXION PAR E-MAIL ET MOT DE PASSE
