@@ -1087,6 +1087,52 @@
           .join('')}
       </div>`;
 
+      // ---- Renommer un exercice (Réglages) : séances, historique et remplaçants suivent ----
+      async function renommerExo() {
+        const ancien = $('#xo').value,
+          n = $('#xr-nom').value.trim();
+        if (!ancien) return alert('Choisis un exercice.');
+        if (!n || n.length > 80 || /[,|]/.test(n) || tous().some((x) => x.n !== ancien && x.n.toLowerCase() === n.toLowerCase()) || n === ancien)
+          return alert('Nom vide, trop long, déjà utilisé, ou contenant « , » ou « | ».');
+        const { g, t } = info(ancien);
+        const mien = cloud && partages.some((x) => x.n === ancien && x.par === user.uid);
+        if (!confirm(`Renommer « ${ancien} » en « ${n} » ?`)) return;
+        try {
+          if (mien) await publier({ n, g, t });
+        } catch (e) {
+          return alert('Renommage impossible : ' + e.message);
+        }
+        if (mien) {
+          try {
+            await db.collection('exercices').doc(idExo(ancien)).delete();
+            partages = partages.filter((x) => x.n !== ancien);
+          } catch (e) {
+            alert('L’ancien nom reste dans la base commune : ' + e.message);
+          }
+        } else main.custom.push({ n, g, t });
+        const nom = (x) => (x === ancien ? n : x);
+        main.custom = main.custom.filter((c) => c.n !== ancien);
+        main.masques = { ...main.masques, [ancien]: { n: ancien, g, t, def: true } };
+        main.rempl = Object.fromEntries(Object.entries(main.rempl || {}).map(([k, v]) => [nom(k), v.map(nom)]));
+        main.plans.forEach((pl) => pl.ex.forEach((e) => (e.n = nom(e.n))));
+        saveMain();
+        logs
+          .filter((l) => l.ex.some((e) => e.n === ancien))
+          .forEach((l) => saveLog({ ...l, ex: l.ex.map((e) => ({ ...e, n: nom(e.n) })) }));
+        if (active) {
+          active.ex.forEach((e) => (e.n = nom(e.n)));
+          keep();
+        }
+        sel = sel === 'e:' + ancien ? 'e:' + n : sel;
+        render();
+      }
+      const blocRenommer = () => `<div class="c">
+        <h2>Renommer un exercice</h2>
+        <select id="xo" class="full"><option value="">Choisir…</option>${opts()}</select>
+        <div class="row"><input id="xr-nom" class="full" maxlength="80" placeholder="Nouveau nom"></div>
+        <button class="p full" onclick="renommerExo()">Renommer</button>
+      </div>`;
+
       // ---- Bouton + : créer un exercice depuis la séance ----
       let nouveau = -1;
       const formNouveau = (i) => `<div class="c" style="background:var(--bg)">
@@ -1244,6 +1290,7 @@
               ${choixRempl('xr')}
               <button class="p full" onclick="addEx()">Ajouter</button>
             </div>
+            ${blocRenommer()}
             ${blocSupprimer()}
             <div class="c">
               <h2>Exporter mes données</h2>
@@ -1293,8 +1340,8 @@
                   h = past(e.n).at(-1);
                 return `<div class="c">
                   <div class="row">
-                    <h2 class="g"><button class="titre-exo" onclick="histo=histo===${i}?-1:${i};render()" aria-expanded="${histo === i}">${esc(e.n)} 📈</button></h2>
-                    <button onclick="swap=swap===${i}?-1:${i};render()">Remplacer</button>
+                    <h2 class="g"><button class="titre-exo" onclick="histo=histo===${i}?-1:${i};swap=-1;render()" aria-expanded="${histo === i}">${esc(e.n)} 📈</button></h2>
+                    <button onclick="swap=swap===${i}?-1:${i};histo=-1;render()">Remplacer</button>
                   </div>
                   <small>${esc(a.g)}, ${a.t.toLowerCase()}. Objectif : ${esc(e.reps)} reps${h ? `. Dernière fois le ${fr(h.date)}` : ''}</small>
                   ${e.notes ? `<small class="note">${esc(e.notes)}</small>` : ''}
